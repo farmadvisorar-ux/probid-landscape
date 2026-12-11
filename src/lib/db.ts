@@ -1,10 +1,16 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { DatabaseSchema } from "@/types";
 import { createSeedDatabase } from "./seed";
 
-const DATA_DIR = path.join(process.cwd(), "data");
+const DATA_DIR =
+  process.env.VERCEL || process.env.NETLIFY
+    ? path.join(os.tmpdir(), "probid-landscape-data")
+    : path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "db.json");
+
+let memoryFallback: DatabaseSchema | null = null;
 
 function ensureDbFile(): DatabaseSchema {
   try {
@@ -12,14 +18,20 @@ function ensureDbFile(): DatabaseSchema {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
     if (!fs.existsSync(DB_PATH)) {
-      const seed = createSeedDatabase();
+      const seed = memoryFallback ?? createSeedDatabase();
       fs.writeFileSync(DB_PATH, JSON.stringify(seed, null, 2), "utf-8");
+      memoryFallback = seed;
       return seed;
     }
     const raw = fs.readFileSync(DB_PATH, "utf-8");
-    return JSON.parse(raw) as DatabaseSchema;
+    const parsed = JSON.parse(raw) as DatabaseSchema;
+    memoryFallback = parsed;
+    return parsed;
   } catch {
-    return createSeedDatabase();
+    if (!memoryFallback) {
+      memoryFallback = createSeedDatabase();
+    }
+    return memoryFallback;
   }
 }
 
@@ -28,10 +40,15 @@ export function readDb(): DatabaseSchema {
 }
 
 export function writeDb(data: DatabaseSchema): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  memoryFallback = data;
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmpPath = `${DB_PATH}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), "utf-8");
+    fs.renameSync(tmpPath, DB_PATH);
+  } catch {
+    // Keep in-memory fallback if filesystem is read-only
   }
-  const tmpPath = `${DB_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), "utf-8");
-  fs.renameSync(tmpPath, DB_PATH);
 }
