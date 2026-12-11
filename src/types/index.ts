@@ -14,9 +14,11 @@ export type ContractType =
   | "Seasonal Cleanup / Snow";
 
 export type PropertyType =
+  | "Car Wash"
+  | "Hotel / Hospitality"
   | "HOA / Multifamily"
-  | "Office Park"
   | "Retail / Shopping Center"
+  | "Office Park"
   | "Industrial / Warehouse"
   | "Medical / Campus"
   | "Municipal / Public";

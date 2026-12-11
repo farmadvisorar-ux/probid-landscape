@@ -399,9 +399,11 @@ export default function BidBuilderPage({
                   className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-xs font-medium"
                 >
                   {[
+                    "Car Wash",
+                    "Hotel / Hospitality",
                     "HOA / Multifamily",
-                    "Office Park",
                     "Retail / Shopping Center",
+                    "Office Park",
                     "Industrial / Warehouse",
                     "Medical / Campus",
                     "Municipal / Public",

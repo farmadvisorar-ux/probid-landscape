@@ -8,7 +8,7 @@ const DATA_DIR =
   process.env.VERCEL || process.env.NETLIFY
     ? path.join(os.tmpdir(), "harrison-landscape-pro-data")
     : path.join(process.cwd(), "data");
-const DB_PATH = path.join(DATA_DIR, "db-hlp-v1.json");
+const DB_PATH = path.join(DATA_DIR, "db-hlp-v2.json");
 
 let memoryFallback: DatabaseSchema | null = null;
 

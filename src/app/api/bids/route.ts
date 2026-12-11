@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
       clientEmail: body.clientEmail || "",
       clientPhone: body.clientPhone || "",
       propertyName: body.propertyName || "",
-      propertyType: body.propertyType || "Office Park",
+      propertyType: body.propertyType || "Car Wash",
       jobAddress: body.jobAddress || "Dallas, TX",
       contractType: body.contractType || "Annual Commercial Maintenance",
       estimatorName: body.estimatorName || "Lead Estimator",

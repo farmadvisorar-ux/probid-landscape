@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   Building2,
   Calculator,
+  Car,
   CheckCircle2,
   Clock,
   Copy,
@@ -14,11 +15,13 @@ import {
   FileCheck2,
   FileText,
   Handshake,
+  Hotel,
   MapPin,
   Plus,
   Search,
   Sparkles,
   Trash2,
+  Trees,
   TrendingUp,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
@@ -41,6 +44,8 @@ const STATUS_STYLES: Record<BidStatus, string> = {
   Won: "bg-emerald-100 text-emerald-900 border-emerald-300",
   Lost: "bg-slate-200 text-slate-600 border-slate-300",
 };
+
+type KitPreset = "carwash" | "hotel" | "hoa" | "blank";
 
 function DashboardContent() {
   const router = useRouter();
@@ -69,7 +74,7 @@ function DashboardContent() {
   }, []);
 
   function buildKitItems(
-    preset: "hoa" | "office" | "retail" | "blank",
+    preset: KitPreset,
     cfg: CompanySettings | null
   ): BidScopeItem[] {
     if (preset === "blank" || !cfg) return [];
@@ -78,14 +83,15 @@ function DashboardContent() {
     const makeLine = (
       pbId: string,
       qty: number,
-      visits?: number
+      visits?: number,
+      customName?: string
     ): BidScopeItem | null => {
       const pb = byId(pbId);
       if (!pb) return null;
       return {
         id: `sc-${pbId}-${Math.random().toString(36).slice(2, 7)}`,
         priceBookId: pb.id,
-        name: pb.name,
+        name: customName || pb.name,
         category: pb.category,
         quantity: qty,
         unit: pb.unit,
@@ -97,33 +103,76 @@ function DashboardContent() {
       };
     };
 
-    if (preset === "hoa") {
+    if (preset === "carwash") {
       return [
-        makeLine("pb-mow-1k", 120, 36),
-        makeLine("pb-bed-detail", 15, 24),
-        makeLine("pb-shrub-prune", 180, 4),
-        makeLine("pb-irrigation-zone", 16, 12),
+        makeLine(
+          "pb-mow-1k",
+          18,
+          36,
+          "Drive-Lane Islands & Perimeter Turf Mowing / Edging / Blowing"
+        ),
+        makeLine(
+          "pb-bed-detail",
+          8,
+          24,
+          "Vacuum-Bay & Street-Frontage Rock / Mulch Bed Weed Policing"
+        ),
+        makeLine(
+          "pb-shrub-prune",
+          65,
+          6,
+          "Sightline Hedge & Ornamental Shrub Trimming"
+        ),
+        makeLine("pb-irrigation-zone", 6, 12),
       ].filter(Boolean) as BidScopeItem[];
     }
-    if (preset === "office") {
+
+    if (preset === "hotel") {
       return [
-        makeLine("pb-mow-1k", 85, 36),
-        makeLine("pb-bed-detail", 12, 24),
-        makeLine("pb-shrub-prune", 110, 4),
-        makeLine("pb-seasonal-color", 24, 2),
-        makeLine("pb-irrigation-zone", 12, 12),
+        makeLine(
+          "pb-mow-1k",
+          42,
+          36,
+          "Entryway, Pool Perimeter & Courtyard Turf Mowing"
+        ),
+        makeLine(
+          "pb-bed-detail",
+          14,
+          24,
+          "Porte-Cochere & Guest Walkway Bed Weeding / Detail"
+        ),
+        makeLine(
+          "pb-seasonal-color",
+          24,
+          2,
+          "Main Sign & Lobby Entrance Seasonal Color Rotation"
+        ),
+        makeLine("pb-shrub-prune", 120, 4),
+        makeLine("pb-irrigation-zone", 10, 12),
       ].filter(Boolean) as BidScopeItem[];
     }
+
+    // HOA
     return [
-      makeLine("pb-mow-1k", 45, 36),
-      makeLine("pb-bed-detail", 10, 24),
-      makeLine("pb-shrub-prune", 75, 4),
-      makeLine("pb-leaf-cleanup", 45, 4),
+      makeLine(
+        "pb-mow-1k",
+        145,
+        36,
+        "Common-Area & Parkway Turf Mowing, Edging & Blowing"
+      ),
+      makeLine(
+        "pb-bed-detail",
+        18,
+        24,
+        "Monument Entrance & Clubhouse Bed Weeding / Detail"
+      ),
+      makeLine("pb-shrub-prune", 220, 4),
+      makeLine("pb-irrigation-zone", 18, 12),
     ].filter(Boolean) as BidScopeItem[];
   }
 
   async function handleStartKit(
-    preset: "hoa" | "office" | "retail" | "blank",
+    preset: KitPreset,
     title: string,
     propertyType: PropertyType,
     contractType: ContractType = "Annual Commercial Maintenance",
@@ -153,11 +202,7 @@ function DashboardContent() {
 
   useEffect(() => {
     if (searchParams.get("create") === "1" && !creating && !loading) {
-      handleStartKit(
-        "blank",
-        "New Commercial Contract Estimate",
-        "Office Park"
-      );
+      handleStartKit("blank", "New Commercial Contract Estimate", "Car Wash");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, loading]);
@@ -209,6 +254,7 @@ function DashboardContent() {
         bid.title.toLowerCase().includes(q) ||
         bid.clientName.toLowerCase().includes(q) ||
         bid.propertyName.toLowerCase().includes(q) ||
+        bid.propertyType.toLowerCase().includes(q) ||
         bid.bidNumber.toLowerCase().includes(q) ||
         bid.subcontractor.companyName.toLowerCase().includes(q)
       );
@@ -238,11 +284,7 @@ function DashboardContent() {
   return (
     <AppShell
       onNewBid={() =>
-        handleStartKit(
-          "blank",
-          "New Commercial Contract Estimate",
-          "Office Park"
-        )
+        handleStartKit("blank", "New Commercial Contract Estimate", "Car Wash")
       }
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -253,8 +295,8 @@ function DashboardContent() {
               Harrison Landscape Pro — Estimating Hub
             </h1>
             <p className="text-sm text-slate-600 mt-0.5">
-              Start an estimate in one click using standardized Set-Price Kits,
-              then generate a 1-Page Boss Report.
+              Start a Car Wash, Hotel, HOA, or Blank estimate in one click using
+              your across-the-board Set-Price Book.
             </p>
           </div>
 
@@ -276,17 +318,62 @@ function DashboardContent() {
           </div>
         </div>
 
-        {/* 1-Click Commercial Contract Templates (Cloned from Aspire Kits / LMN Templates) */}
+        {/* 4 Main 1-Click Commercial Estimate Templates: Car Wash, Hotels, HOAs, Blank */}
         <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600">
-              <Sparkles className="w-4 h-4 text-emerald-600" />
-              1-Click Start: Commercial Contract Templates (Pre-Loaded w/ Set
-              Prices)
-            </div>
+          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600">
+            <Sparkles className="w-4 h-4 text-emerald-600" />
+            1-Click New Estimate (Pre-Loaded w/ Set Prices)
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <button
+              onClick={() =>
+                handleStartKit(
+                  "carwash",
+                  "Car Wash Annual Grounds Contract",
+                  "Car Wash"
+                )
+              }
+              disabled={creating}
+              className="text-left p-4 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 transition-all group"
+            >
+              <div className="font-bold text-sm text-slate-900 group-hover:text-emerald-800 flex items-center justify-between">
+                <span className="flex items-center gap-2">
+                  <Car className="w-4 h-4 text-emerald-600" />
+                  Car Wash
+                </span>
+                <Plus className="w-4 h-4 text-emerald-600" />
+              </div>
+              <div className="text-xs text-slate-500 mt-1.5">
+                Drive-lane &amp; vacuum-bay islands, street-frontage beds,
+                sightline hedges &amp; irrigation
+              </div>
+            </button>
+
+            <button
+              onClick={() =>
+                handleStartKit(
+                  "hotel",
+                  "Hotel Annual Grounds & Entryway Contract",
+                  "Hotel / Hospitality"
+                )
+              }
+              disabled={creating}
+              className="text-left p-4 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 transition-all group"
+            >
+              <div className="font-bold text-sm text-slate-900 group-hover:text-emerald-800 flex items-center justify-between">
+                <span className="flex items-center gap-2">
+                  <Hotel className="w-4 h-4 text-emerald-600" />
+                  Hotels
+                </span>
+                <Plus className="w-4 h-4 text-emerald-600" />
+              </div>
+              <div className="text-xs text-slate-500 mt-1.5">
+                Porte-cochère &amp; pool grounds, guest walkways, seasonal color
+                &amp; monthly irrigation
+              </div>
+            </button>
+
             <button
               onClick={() =>
                 handleStartKit(
@@ -296,54 +383,18 @@ function DashboardContent() {
                 )
               }
               disabled={creating}
-              className="text-left p-3.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/30 transition-all group"
+              className="text-left p-4 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 transition-all group"
             >
               <div className="font-bold text-sm text-slate-900 group-hover:text-emerald-800 flex items-center justify-between">
-                <span>HOA / Multifamily Kit</span>
+                <span className="flex items-center gap-2">
+                  <Trees className="w-4 h-4 text-emerald-600" />
+                  HOAs
+                </span>
                 <Plus className="w-4 h-4 text-emerald-600" />
               </div>
-              <div className="text-xs text-slate-500 mt-1">
-                36x Mowing, 24x Bed Detail, 4x Shrub Pruning, 12x Irrigation
-              </div>
-            </button>
-
-            <button
-              onClick={() =>
-                handleStartKit(
-                  "office",
-                  "Corporate Office Park Contract",
-                  "Office Park"
-                )
-              }
-              disabled={creating}
-              className="text-left p-3.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/30 transition-all group"
-            >
-              <div className="font-bold text-sm text-slate-900 group-hover:text-emerald-800 flex items-center justify-between">
-                <span>Office Campus Kit</span>
-                <Plus className="w-4 h-4 text-emerald-600" />
-              </div>
-              <div className="text-xs text-slate-500 mt-1">
-                Turf, Beds, Pruning, 2x Seasonal Color &amp; Monthly Irrigation
-              </div>
-            </button>
-
-            <button
-              onClick={() =>
-                handleStartKit(
-                  "retail",
-                  "Retail Center Grounds Maintenance",
-                  "Retail / Shopping Center"
-                )
-              }
-              disabled={creating}
-              className="text-left p-3.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/30 transition-all group"
-            >
-              <div className="font-bold text-sm text-slate-900 group-hover:text-emerald-800 flex items-center justify-between">
-                <span>Retail / Plaza Kit</span>
-                <Plus className="w-4 h-4 text-emerald-600" />
-              </div>
-              <div className="text-xs text-slate-500 mt-1">
-                Perimeter Turf, Bed Policing, Pruning &amp; Fall Leaf Cleanups
+              <div className="text-xs text-slate-500 mt-1.5">
+                Common-area &amp; monument turf, bed weeding, quarterly shrub
+                pruning &amp; irrigation checks
               </div>
             </button>
 
@@ -352,20 +403,21 @@ function DashboardContent() {
                 handleStartKit(
                   "blank",
                   "Custom Commercial Estimate",
-                  "Office Park",
-                  "Commercial Enhancement / Install",
-                  1
+                  "Car Wash",
+                  "Annual Commercial Maintenance",
+                  12
                 )
               }
               disabled={creating}
-              className="text-left p-3.5 rounded-xl border border-dashed border-slate-300 hover:border-slate-500 hover:bg-slate-50 transition-all group"
+              className="text-left p-4 rounded-xl border border-dashed border-slate-300 hover:border-slate-500 hover:bg-slate-50 transition-all group"
             >
               <div className="font-bold text-sm text-slate-900 flex items-center justify-between">
                 <span>Blank Estimate</span>
                 <Plus className="w-4 h-4 text-slate-600" />
               </div>
-              <div className="text-xs text-slate-500 mt-1">
-                Start clean and pick individual services from your Set-Price Book
+              <div className="text-xs text-slate-500 mt-1.5">
+                Start with an empty worksheet and pick services from your
+                Set-Price Book
               </div>
             </button>
           </div>
@@ -435,7 +487,7 @@ function DashboardContent() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by property, client, ID, or subcontractor..."
+              placeholder="Search Car Wash, Hotel, HOA, client, or subcontractor..."
               className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
           </div>
@@ -472,8 +524,9 @@ function DashboardContent() {
             </div>
           ) : filtered.length === 0 ? (
             <div className="p-10 text-center text-slate-500 text-sm">
-              No estimates found. Click any <strong>1-Click Template</strong>{" "}
-              above to create one in seconds.
+              No estimates found. Click <strong>Car Wash</strong>,{" "}
+              <strong>Hotels</strong>, <strong>HOAs</strong>, or{" "}
+              <strong>Blank Estimate</strong> above to start.
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -510,7 +563,8 @@ function DashboardContent() {
                           <span>
                             {bid.propertyName ||
                               bid.clientName ||
-                              "Commercial Property"}
+                              bid.propertyType}{" "}
+                            ({bid.propertyType})
                           </span>
                         </div>
                       </td>
