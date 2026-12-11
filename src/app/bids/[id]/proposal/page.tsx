@@ -2,7 +2,7 @@
 
 import { use, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Printer, Trees } from "lucide-react";
+import { ArrowLeft, FileCheck2, Home, Printer, Trees } from "lucide-react";
 import {
   calculateBidFinancials,
   formatCurrency,
@@ -43,20 +43,31 @@ export default function ClientProposalPage({
 
   return (
     <div className="min-h-screen bg-slate-200 py-6 px-4 print:bg-white print:p-0">
-      <div className="no-print max-w-[8.5in] mx-auto mb-4 flex items-center justify-between bg-slate-900 text-white px-4 py-3 rounded-xl">
-        <Link
-          href={`/bids/${bid.id}`}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white"
-        >
-          <ArrowLeft className="w-4 h-4" /> Back to Contract
-        </Link>
-        <div className="text-xs text-slate-300">
-          Client-Facing Commercial Proposal (Subcontractor payouts &amp; margins
-          hidden)
+      <div className="no-print max-w-[8.5in] mx-auto mb-4 flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-white px-4 py-3 rounded-xl">
+        <div className="flex items-center gap-2">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white border border-slate-700"
+          >
+            <Home className="w-3.5 h-3.5 text-emerald-400" />
+            Home
+          </Link>
+          <Link
+            href={`/bids/${bid.id}`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" /> Edit Worksheet
+          </Link>
+          <Link
+            href={`/bids/${bid.id}/boss-report`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
+          >
+            <FileCheck2 className="w-3.5 h-3.5 text-emerald-400" /> 1-Page Boss Report
+          </Link>
         </div>
         <button
           onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold"
         >
           <Printer className="w-3.5 h-3.5" />
           Print / Save Client PDF

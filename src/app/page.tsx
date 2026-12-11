@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   Building2,
+  Calculator,
   CheckCircle2,
   Clock,
   Copy,
@@ -13,14 +14,23 @@ import {
   FileCheck2,
   FileText,
   Handshake,
+  MapPin,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   TrendingUp,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { calculateBidFinancials, formatCurrencyWhole } from "@/lib/pricing";
-import { Bid, BidStatus, CompanySettings } from "@/types";
+import {
+  Bid,
+  BidScopeItem,
+  BidStatus,
+  CompanySettings,
+  ContractType,
+  PropertyType,
+} from "@/types";
 
 const STATUS_STYLES: Record<BidStatus, string> = {
   Draft: "bg-slate-100 text-slate-700 border-slate-200",
@@ -28,12 +38,13 @@ const STATUS_STYLES: Record<BidStatus, string> = {
   Approved: "bg-emerald-50 text-emerald-800 border-emerald-200",
   "Revision Requested": "bg-rose-50 text-rose-800 border-rose-200",
   "Sent to Client": "bg-sky-50 text-sky-800 border-sky-200",
-  Won: "bg-brand-100 text-brand-900 border-brand-200",
+  Won: "bg-emerald-100 text-emerald-900 border-emerald-300",
   Lost: "bg-slate-200 text-slate-600 border-slate-300",
 };
 
-export default function DashboardPage() {
+function DashboardContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [bids, setBids] = useState<Bid[]>([]);
   const [settings, setSettings] = useState<CompanySettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -57,20 +68,79 @@ export default function DashboardPage() {
     loadData();
   }, []);
 
-  async function handleCreateNewBid(template?: Partial<Bid>) {
+  function buildKitItems(
+    preset: "hoa" | "office" | "retail" | "blank",
+    cfg: CompanySettings | null
+  ): BidScopeItem[] {
+    if (preset === "blank" || !cfg) return [];
+    const byId = (id: string) => cfg.priceBook.find((p) => p.id === id);
+
+    const makeLine = (
+      pbId: string,
+      qty: number,
+      visits?: number
+    ): BidScopeItem | null => {
+      const pb = byId(pbId);
+      if (!pb) return null;
+      return {
+        id: `sc-${pbId}-${Math.random().toString(36).slice(2, 7)}`,
+        priceBookId: pb.id,
+        name: pb.name,
+        category: pb.category,
+        quantity: qty,
+        unit: pb.unit,
+        visitsPerYear: visits ?? pb.defaultVisitsPerYear,
+        standardClientRate: pb.setClientRate,
+        targetSubRate: pb.targetSubRate,
+        directMaterialCostPerUnit: pb.defaultMaterialCostPerUnit,
+        bulkMaterialType: pb.isBulkMaterial || null,
+      };
+    };
+
+    if (preset === "hoa") {
+      return [
+        makeLine("pb-mow-1k", 120, 36),
+        makeLine("pb-bed-detail", 15, 24),
+        makeLine("pb-shrub-prune", 180, 4),
+        makeLine("pb-irrigation-zone", 16, 12),
+      ].filter(Boolean) as BidScopeItem[];
+    }
+    if (preset === "office") {
+      return [
+        makeLine("pb-mow-1k", 85, 36),
+        makeLine("pb-bed-detail", 12, 24),
+        makeLine("pb-shrub-prune", 110, 4),
+        makeLine("pb-seasonal-color", 24, 2),
+        makeLine("pb-irrigation-zone", 12, 12),
+      ].filter(Boolean) as BidScopeItem[];
+    }
+    return [
+      makeLine("pb-mow-1k", 45, 36),
+      makeLine("pb-bed-detail", 10, 24),
+      makeLine("pb-shrub-prune", 75, 4),
+      makeLine("pb-leaf-cleanup", 45, 4),
+    ].filter(Boolean) as BidScopeItem[];
+  }
+
+  async function handleStartKit(
+    preset: "hoa" | "office" | "retail" | "blank",
+    title: string,
+    propertyType: PropertyType,
+    contractType: ContractType = "Annual Commercial Maintenance",
+    contractMonths = 12
+  ) {
     setCreating(true);
     try {
       const res = await fetch("/api/bids", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          template || {
-            title: "New Annual Commercial Grounds Contract",
-            contractType: "Annual Commercial Maintenance",
-            contractMonths: 12,
-            propertyType: "Office Park",
-          }
-        ),
+        body: JSON.stringify({
+          title,
+          propertyType,
+          contractType,
+          contractMonths,
+          scopeItems: buildKitItems(preset, settings),
+        }),
       });
       const data = await res.json();
       if (data.bid?.id) {
@@ -81,21 +151,43 @@ export default function DashboardPage() {
     }
   }
 
+  useEffect(() => {
+    if (searchParams.get("create") === "1" && !creating && !loading) {
+      handleStartKit(
+        "blank",
+        "New Commercial Contract Estimate",
+        "Office Park"
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, loading]);
+
   async function handleDuplicate(bid: Bid) {
-    const clone: Partial<Bid> = {
-      ...bid,
-      id: undefined,
-      bidNumber: undefined,
-      title: `${bid.title} (Copy)`,
-      status: "Draft",
-      bossNotes: undefined,
-      bossReviewedAt: undefined,
-    };
-    await handleCreateNewBid(clone);
+    setCreating(true);
+    try {
+      const clone: Partial<Bid> = {
+        ...bid,
+        id: undefined,
+        bidNumber: undefined,
+        title: `${bid.title} (Copy)`,
+        status: "Draft",
+        bossNotes: undefined,
+        bossReviewedAt: undefined,
+      };
+      const res = await fetch("/api/bids", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(clone),
+      });
+      const data = await res.json();
+      if (data.bid?.id) router.push(`/bids/${data.bid.id}`);
+    } finally {
+      setCreating(false);
+    }
   }
 
   async function handleDelete(id: string) {
-    if (!confirm("Delete this commercial contract bid permanently?")) return;
+    if (!confirm("Delete this estimate permanently?")) return;
     await fetch(`/api/bids/${id}`, { method: "DELETE" });
     setBids((prev) => prev.filter((b) => b.id !== id));
   }
@@ -144,78 +236,166 @@ export default function DashboardPage() {
   }, [enrichedBids]);
 
   return (
-    <AppShell onNewBid={() => handleCreateNewBid()}>
+    <AppShell
+      onNewBid={() =>
+        handleStartKit(
+          "blank",
+          "New Commercial Contract Estimate",
+          "Office Park"
+        )
+      }
+    >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {/* Top Welcome & Quick Tool Links */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-slate-900">
-              {settings?.companyName || "Commercial"} Contract Pipeline
+              Harrison Landscape Pro — Estimating Hub
             </h1>
             <p className="text-sm text-slate-600 mt-0.5">
-              Across-the-board Set-Price commercial estimating with 100%
-              subcontracted execution &amp; 1-page Boss Review sign-off.
+              Start an estimate in one click using standardized Set-Price Kits,
+              then generate a 1-Page Boss Report.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/calculators"
+              className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-lg shadow-sm"
+            >
+              <Calculator className="w-4 h-4 text-emerald-600" />
+              Calculators
+            </Link>
+            <Link
+              href="/suppliers"
+              className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-lg shadow-sm"
+            >
+              <MapPin className="w-4 h-4 text-emerald-600" />
+              Supply Yards
+            </Link>
+          </div>
+        </div>
+
+        {/* 1-Click Commercial Contract Templates (Cloned from Aspire Kits / LMN Templates) */}
+        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600">
+              <Sparkles className="w-4 h-4 text-emerald-600" />
+              1-Click Start: Commercial Contract Templates (Pre-Loaded w/ Set
+              Prices)
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <button
               onClick={() =>
-                handleCreateNewBid({
-                  title: "Annual Commercial Maintenance Contract",
-                  contractType: "Annual Commercial Maintenance",
-                  contractMonths: 12,
-                  propertyType: "HOA / Multifamily",
-                })
+                handleStartKit(
+                  "hoa",
+                  "HOA Annual Grounds Maintenance",
+                  "HOA / Multifamily"
+                )
               }
               disabled={creating}
-              className="inline-flex items-center gap-1.5 bg-brand-700 hover:bg-brand-800 text-white text-sm font-semibold px-4 py-2 rounded-lg shadow-sm"
+              className="text-left p-3.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/30 transition-all group"
             >
-              <Plus className="w-4 h-4" />
-              New Annual Contract
+              <div className="font-bold text-sm text-slate-900 group-hover:text-emerald-800 flex items-center justify-between">
+                <span>HOA / Multifamily Kit</span>
+                <Plus className="w-4 h-4 text-emerald-600" />
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                36x Mowing, 24x Bed Detail, 4x Shrub Pruning, 12x Irrigation
+              </div>
             </button>
+
             <button
               onClick={() =>
-                handleCreateNewBid({
-                  title: "Commercial Mulch / Rock Enhancement",
-                  contractType: "Commercial Enhancement / Install",
-                  contractMonths: 1,
-                  propertyType: "Office Park",
-                })
+                handleStartKit(
+                  "office",
+                  "Corporate Office Park Contract",
+                  "Office Park"
+                )
               }
               disabled={creating}
-              className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-sm font-semibold px-3.5 py-2 rounded-lg shadow-sm"
+              className="text-left p-3.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/30 transition-all group"
             >
-              <Plus className="w-4 h-4 text-brand-600" />
-              New Enhancement Bid
+              <div className="font-bold text-sm text-slate-900 group-hover:text-emerald-800 flex items-center justify-between">
+                <span>Office Campus Kit</span>
+                <Plus className="w-4 h-4 text-emerald-600" />
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                Turf, Beds, Pruning, 2x Seasonal Color &amp; Monthly Irrigation
+              </div>
+            </button>
+
+            <button
+              onClick={() =>
+                handleStartKit(
+                  "retail",
+                  "Retail Center Grounds Maintenance",
+                  "Retail / Shopping Center"
+                )
+              }
+              disabled={creating}
+              className="text-left p-3.5 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/30 transition-all group"
+            >
+              <div className="font-bold text-sm text-slate-900 group-hover:text-emerald-800 flex items-center justify-between">
+                <span>Retail / Plaza Kit</span>
+                <Plus className="w-4 h-4 text-emerald-600" />
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                Perimeter Turf, Bed Policing, Pruning &amp; Fall Leaf Cleanups
+              </div>
+            </button>
+
+            <button
+              onClick={() =>
+                handleStartKit(
+                  "blank",
+                  "Custom Commercial Estimate",
+                  "Office Park",
+                  "Commercial Enhancement / Install",
+                  1
+                )
+              }
+              disabled={creating}
+              className="text-left p-3.5 rounded-xl border border-dashed border-slate-300 hover:border-slate-500 hover:bg-slate-50 transition-all group"
+            >
+              <div className="font-bold text-sm text-slate-900 flex items-center justify-between">
+                <span>Blank Estimate</span>
+                <Plus className="w-4 h-4 text-slate-600" />
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                Start clean and pick individual services from your Set-Price Book
+              </div>
             </button>
           </div>
         </div>
 
         {/* KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
             <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase tracking-wider">
-              <span>Contract Pipeline Value</span>
-              <DollarSign className="w-4 h-4 text-brand-600" />
+              <span>Pipeline Value</span>
+              <DollarSign className="w-4 h-4 text-emerald-600" />
             </div>
-            <div className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
+            <div className="text-2xl font-bold text-slate-900 mt-1.5 tabular-nums">
               {formatCurrencyWhole(kpis.totalPipeline)}
             </div>
-            <div className="text-xs text-slate-500 mt-1">
-              Across {enrichedBids.length} commercial contracts
+            <div className="text-xs text-slate-500 mt-0.5">
+              {enrichedBids.length} active estimates
             </div>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
             <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase tracking-wider">
-              <span>Total Subcontractor Payout</span>
+              <span>Subcontractor Budget</span>
               <Handshake className="w-4 h-4 text-sky-600" />
             </div>
-            <div className="text-2xl font-bold text-slate-900 mt-2 tabular-nums">
+            <div className="text-2xl font-bold text-slate-900 mt-1.5 tabular-nums">
               {formatCurrencyWhole(kpis.totalSubPayout)}
             </div>
-            <div className="text-xs text-slate-500 mt-1">
-              100% contracted field execution
+            <div className="text-xs text-slate-500 mt-0.5">
+              100% contracted field labor
             </div>
           </div>
 
@@ -224,30 +404,30 @@ export default function DashboardPage() {
               <span>Pending Boss Review</span>
               <Clock className="w-4 h-4 text-amber-600" />
             </div>
-            <div className="text-2xl font-bold text-amber-700 mt-2 tabular-nums">
+            <div className="text-2xl font-bold text-amber-700 mt-1.5 tabular-nums">
               {kpis.pendingBoss}
             </div>
-            <div className="text-xs text-slate-500 mt-1">
-              Ready for 1-page glance approval
+            <div className="text-xs text-slate-500 mt-0.5">
+              Awaiting 1-page sign-off
             </div>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
             <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase tracking-wider">
-              <span>Avg. Contract Gross Margin</span>
+              <span>Avg. Gross Margin</span>
               <TrendingUp className="w-4 h-4 text-emerald-600" />
             </div>
-            <div className="text-2xl font-bold text-emerald-700 mt-2 tabular-nums">
+            <div className="text-2xl font-bold text-emerald-700 mt-1.5 tabular-nums">
               {kpis.avgMargin.toFixed(1)}%
             </div>
-            <div className="text-xs text-slate-500 mt-1">
-              Target: {settings?.targetGrossMarginPercent ?? 35}% | Floor:{" "}
+            <div className="text-xs text-slate-500 mt-0.5">
+              Target {settings?.targetGrossMarginPercent ?? 35}% · Floor{" "}
               {settings?.minGrossMarginPercent ?? 28}%
             </div>
           </div>
         </div>
 
-        {/* Filter Bar */}
+        {/* Search & Status Filters */}
         <div className="bg-white rounded-xl border border-slate-200 p-3 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between shadow-sm">
           <div className="relative flex-1 max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -255,62 +435,70 @@ export default function DashboardPage() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by client, property, contract #, or subcontractor..."
-              className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
+              placeholder="Search by property, client, ID, or subcontractor..."
+              className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
           </div>
 
-          <div className="flex items-center gap-2 overflow-x-auto">
-            {["All", "Draft", "Pending Boss Review", "Approved", "Sent to Client", "Won"].map(
-              (st) => (
-                <button
-                  key={st}
-                  onClick={() => setStatusFilter(st)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
-                    statusFilter === st
-                      ? "bg-brand-700 text-white"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                  }`}
-                >
-                  {st}
-                </button>
-              )
-            )}
+          <div className="flex items-center gap-1.5 overflow-x-auto">
+            {[
+              "All",
+              "Draft",
+              "Pending Boss Review",
+              "Approved",
+              "Sent to Client",
+              "Won",
+            ].map((st) => (
+              <button
+                key={st}
+                onClick={() => setStatusFilter(st)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
+                  statusFilter === st
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                {st}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* Contracts Table */}
+        {/* Estimates List */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
           {loading ? (
             <div className="p-10 text-center text-slate-500 text-sm">
-              Loading commercial contracts...
+              Loading estimates...
             </div>
           ) : filtered.length === 0 ? (
             <div className="p-10 text-center text-slate-500 text-sm">
-              No contracts match your filter. Click <strong>New Annual Contract</strong>{" "}
-              to start estimating.
+              No estimates found. Click any <strong>1-Click Template</strong>{" "}
+              above to create one in seconds.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    <th className="py-3 px-4">Commercial Contract / Property</th>
-                    <th className="py-3 px-4">Assigned Subcontractor</th>
+                    <th className="py-3 px-4">Property / Contract</th>
+                    <th className="py-3 px-4">Subcontractor</th>
                     <th className="py-3 px-4 text-right">Contract Price</th>
-                    <th className="py-3 px-4 text-right">Sub + Direct Cost</th>
-                    <th className="py-3 px-4 text-right">Gross Margin</th>
+                    <th className="py-3 px-4 text-right">Direct Cost</th>
+                    <th className="py-3 px-4 text-right">Margin</th>
                     <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
+                    <th className="py-3 px-4 text-right">Open</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
                   {filtered.map(({ bid, fin }) => (
-                    <tr key={bid.id} className="hover:bg-slate-50/80 transition-colors">
+                    <tr
+                      key={bid.id}
+                      className="hover:bg-slate-50/80 transition-colors"
+                    >
                       <td className="py-3.5 px-4">
                         <Link
                           href={`/bids/${bid.id}`}
-                          className="font-semibold text-slate-900 hover:text-brand-700 block"
+                          className="font-semibold text-slate-900 hover:text-emerald-700 block"
                         >
                           {bid.title}
                         </Link>
@@ -320,18 +508,19 @@ export default function DashboardPage() {
                           </span>
                           <Building2 className="w-3.5 h-3.5 text-slate-400" />
                           <span>
-                            {bid.propertyName || bid.clientName || "Unassigned Property"}
+                            {bid.propertyName ||
+                              bid.clientName ||
+                              "Commercial Property"}
                           </span>
                         </div>
                       </td>
 
                       <td className="py-3.5 px-4">
                         <div className="font-medium text-slate-800 text-xs">
-                          {bid.subcontractor.companyName || "Unassigned Sub"}
+                          {bid.subcontractor.companyName || "TBD"}
                         </div>
                         <div className="text-xs text-slate-500 mt-0.5">
-                          Sub Payout: {formatCurrencyWhole(fin.subcontractorFinalCost)} (
-                          {fin.subPayoutRatioPercent.toFixed(0)}%)
+                          Sub: {formatCurrencyWhole(fin.subcontractorFinalCost)}
                         </div>
                       </td>
 
@@ -383,13 +572,13 @@ export default function DashboardPage() {
                         <div className="inline-flex items-center gap-1.5">
                           <Link
                             href={`/bids/${bid.id}`}
-                            className="px-2.5 py-1.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold"
+                            className="px-3 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
                           >
-                            Edit
+                            Worksheet
                           </Link>
                           <Link
                             href={`/bids/${bid.id}/boss-report`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
                           >
                             <FileCheck2 className="w-3.5 h-3.5" />
                             Boss 1-Pager
@@ -403,14 +592,14 @@ export default function DashboardPage() {
                           </Link>
                           <button
                             onClick={() => handleDuplicate(bid)}
-                            title="Duplicate Contract"
+                            title="Duplicate"
                             className="p-1.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700"
                           >
                             <Copy className="w-3.5 h-3.5" />
                           </button>
                           <button
                             onClick={() => handleDelete(bid.id)}
-                            title="Delete Contract"
+                            title="Delete"
                             className="p-1.5 rounded-md hover:bg-rose-50 text-slate-400 hover:text-rose-600"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -426,5 +615,21 @@ export default function DashboardPage() {
         </div>
       </div>
     </AppShell>
+  );
+}
+
+export default function DashboardPage() {
+  return (
+    <Suspense
+      fallback={
+        <AppShell>
+          <div className="max-w-7xl mx-auto p-8 text-slate-500 text-sm">
+            Loading Harrison Landscape Pro...
+          </div>
+        </AppShell>
+      }
+    >
+      <DashboardContent />
+    </Suspense>
   );
 }

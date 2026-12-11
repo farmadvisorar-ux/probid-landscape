@@ -8,7 +8,9 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  FileText,
   Handshake,
+  Home,
   MapPin,
   Phone,
   Printer,
@@ -124,18 +126,28 @@ export default function BossReportPage({
     <div className="min-h-screen bg-slate-200 py-5 px-3 sm:px-6 print:bg-white print:p-0">
       {/* Toolbar (Hidden on Print/PDF) */}
       <div className="no-print max-w-[8.5in] mx-auto mb-4 flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-white px-4 py-3 rounded-xl shadow">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white border border-slate-700"
+          >
+            <Home className="w-3.5 h-3.5 text-emerald-400" />
+            Home
+          </Link>
           <Link
             href={`/bids/${bid.id}`}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
           >
-            <ArrowLeft className="w-4 h-4" />
-            Back to Contract
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Edit Worksheet
           </Link>
-          <span className="text-slate-600">|</span>
-          <span className="text-xs font-bold text-emerald-400">
-            1-Page Boss Executive Review
-          </span>
+          <Link
+            href={`/bids/${bid.id}/proposal`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            Client Proposal
+          </Link>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
