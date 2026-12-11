@@ -6,9 +6,9 @@ import { createSeedDatabase } from "./seed";
 
 const DATA_DIR =
   process.env.VERCEL || process.env.NETLIFY
-    ? path.join(os.tmpdir(), "probid-landscape-data")
+    ? path.join(os.tmpdir(), "harrison-landscape-pro-data")
     : path.join(process.cwd(), "data");
-const DB_PATH = path.join(DATA_DIR, "db.json");
+const DB_PATH = path.join(DATA_DIR, "db-hlp-v1.json");
 
 let memoryFallback: DatabaseSchema | null = null;
 
@@ -25,6 +25,12 @@ function ensureDbFile(): DatabaseSchema {
     }
     const raw = fs.readFileSync(DB_PATH, "utf-8");
     const parsed = JSON.parse(raw) as DatabaseSchema;
+    if (!parsed?.settings?.priceBook) {
+      const fresh = createSeedDatabase();
+      fs.writeFileSync(DB_PATH, JSON.stringify(fresh, null, 2), "utf-8");
+      memoryFallback = fresh;
+      return fresh;
+    }
     memoryFallback = parsed;
     return parsed;
   } catch {

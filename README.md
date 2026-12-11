@@ -1,20 +1,10 @@
-# ProBid Landscape — Commercial Quoting, Pricing Guide & Logistics
+# Harrison Landscape Pro — Commercial Contract Estimating & Set-Price Book
 
-End-to-end commercial landscaping quoting web application built for bid consistency across estimators, 100% expense capture (burdened labor, fuel, drive time, haul trips, equipment, disposal, overhead), live rock & mulch yard discovery, and a strict **1-Page Boss Review** executive report.
+End-to-end commercial landscaping contract quoting & pricing platform built for **Harrison Landscape Pro** around an **across-the-board Set-Price Book** and **100% subcontracted field execution** (no company dispatch yard required).
 
-## Key Features
-- **Company Pricing Guide (`/settings`)**: Standardized crew wages & payroll burden %, truck/trailer MPG & haul capacities, fuel price, overhead/contingency, margin floor & target guardrails, and a commercial production rate library.
-- **Commercial Bid Builder (`/bids/[id]`)**: Supports recurring commercial maintenance contracts (equal monthly billing) and enhancements/installs, with built-in Mulch (CY), River Rock (Tons), and Soil calculators plus Self-Haul vs. Supplier Delivery comparison.
-- **Live Rock & Mulch Yard Finder (`/suppliers` & inside every Bid)**: Geocodes any US job site address, finds nearby rock/mulch/nursery/dump yards on an interactive map, calculates road driving distances & minutes (OSRM + OpenStreetMap, with optional Google Places API upgrade), displays clickable phone numbers & store hours, and calculates required truck loads.
-- **1-Page Boss Executive Report (`/bids/[id]/boss-report`)**: Print-ready US Letter 1-page summary with Hero KPI strip, full cost/fuel/labor breakdown, selected yard details, guardrail alerts, and one-click Approve / Request Revision workflow.
-- **Client-Facing Proposal (`/bids/[id]/proposal`)**: Clean commercial proposal PDF hiding all internal costs and margins.
-
-## Local Development
-```bash
-npm install
-npm test
-npm run dev
-```
-
-## Optional Google Maps Upgrade
-Copy `.env.example` to `.env.local` and set `GOOGLE_MAPS_API_KEY` (with Places API New & Geocoding enabled) for live Google ratings and real-time Open/Closed status. Without it, the app works out-of-the-box using live OpenStreetMap + OSRM road routing.
+## Core Workflow
+1. **Across-the-Board Set-Price Book (`/settings`)** — Fixed client unit rates and target subcontractor payouts across all commercial maintenance & enhancement services, plus QA site-visit travel/gas defaults, overhead %, and margin floor/target guardrails.
+2. **Commercial Contract Estimator (`/bids/[id]`)** — Guided 4-step contract builder with instant Mulch (CY), River Rock (Tons), and Soil calculators, Set-Price vs. Sub Payout spread tracking, assigned Subcontractor + COI tracking, Direct-Buy vs. Sub-Supplied material toggle, and Account Manager QA site-inspection travel/gas math.
+3. **Job-Site Rock & Mulch Yard Finder (`/suppliers` & inside every Contract)** — Pins the commercial job site and finds the closest rock yards, mulch suppliers, nurseries, and green-waste dumps with phone numbers, store hours, and exact road distance to the job site.
+4. **1-Page Boss Executive Report (`/bids/[id]/boss-report`)** — Strict single-page US Letter executive summary showing Contract Value, Monthly Billing, Set-Price Book variance, Subcontractor Payout, Direct Materials, Travel/Gas, Overhead, Gross & Net Profit, Guardrail Flags, and 1-click **Approve / Request Revision**.
+5. **Client-Facing Commercial Proposal (`/bids/[id]/proposal`)** — Clean printable proposal hiding subcontractor payouts and internal margins.

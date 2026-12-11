@@ -1,25 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readDb } from "@/lib/db";
-import { searchSuppliersWithDistances } from "@/lib/suppliers";
+import { searchSuppliersNearJobSite } from "@/lib/suppliers";
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const db = readDb();
 
-    const jobLat = Number(body.jobLat ?? db.settings.shopLat);
-    const jobLng = Number(body.jobLng ?? db.settings.shopLng);
-    const shopLat = Number(body.shopLat ?? db.settings.shopLat);
-    const shopLng = Number(body.shopLng ?? db.settings.shopLng);
+    const jobLat = Number(body.jobLat ?? 32.8998);
+    const jobLng = Number(body.jobLng ?? -96.8203);
     const query = String(body.query || "");
     const category = String(body.category || "All");
     const radiusMiles = Number(body.radiusMiles || 25);
 
-    const result = await searchSuppliersWithDistances({
+    const result = await searchSuppliersNearJobSite({
       jobLat,
       jobLng,
-      shopLat,
-      shopLng,
       query,
       category,
       radiusMiles,

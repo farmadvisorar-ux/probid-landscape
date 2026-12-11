@@ -1,8 +1,9 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
+  BookmarkPlus,
   CheckCircle2,
   Clock,
   MapPin,
@@ -10,7 +11,6 @@ import {
   Phone,
   Search,
   Star,
-  BookmarkPlus,
 } from "lucide-react";
 import { SupplierYard } from "@/types";
 
@@ -24,22 +24,13 @@ const SupplierMap = dynamic(() => import("./SupplierMap"), {
 });
 
 interface SupplierFinderPanelProps {
-  shopLat: number;
-  shopLng: number;
-  shopAddress: string;
   jobLat: number;
   jobLng: number;
   jobAddress: string;
   selectedSupplier?: SupplierYard | null;
   onSelectSupplier?: (yard: SupplierYard) => void;
   allowAddressSearch?: boolean;
-  onJobLocationChange?: (loc: {
-    lat: number;
-    lng: number;
-    address: string;
-    milesFromShop: number;
-    minutesFromShop: number;
-  }) => void;
+  onJobLocationChange?: (loc: { lat: number; lng: number; address: string }) => void;
 }
 
 const CATEGORIES = [
@@ -52,9 +43,6 @@ const CATEGORIES = [
 ];
 
 export function SupplierFinderPanel({
-  shopLat,
-  shopLng,
-  shopAddress,
   jobLat,
   jobLng,
   jobAddress,
@@ -70,54 +58,47 @@ export function SupplierFinderPanel({
   const [suppliers, setSuppliers] = useState<SupplierYard[]>([]);
   const [provider, setProvider] = useState<"google" | "osm">("osm");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [savingPrefId, setSavingPrefId] = useState<string | null>(null);
 
   useEffect(() => {
     setAddressInput(jobAddress);
   }, [jobAddress]);
 
-  async function runSearch(overrideLat?: number, overrideLng?: number) {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/suppliers/search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          jobLat: overrideLat ?? jobLat,
-          jobLng: overrideLng ?? jobLng,
-          shopLat,
-          shopLng,
-          query,
-          category,
-          radiusMiles,
-        }),
-      });
-      const data = await res.json();
-      setSuppliers(data.suppliers || []);
-      setProvider(data.provider || "osm");
-    } finally {
-      setLoading(false);
-    }
-  }
+  const runSearch = useCallback(
+    async (lat: number, lng: number) => {
+      setLoading(true);
+      try {
+        const res = await fetch("/api/suppliers/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jobLat: lat, jobLng: lng, query, category, radiusMiles }),
+        });
+        const data = await res.json();
+        setSuppliers(data.suppliers || []);
+        setProvider(data.provider || "osm");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [query, category, radiusMiles]
+  );
 
   useEffect(() => {
-    runSearch();
+    runSearch(jobLat, jobLng);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobLat, jobLng, category]);
 
-  async function handleGeocodeAndSearch(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    setError("");
     if (allowAddressSearch && addressInput.trim() && addressInput !== jobAddress) {
       setLoading(true);
       try {
         const res = await fetch("/api/geocode", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            address: addressInput,
-            fromLat: shopLat,
-            fromLng: shopLng,
-          }),
+          body: JSON.stringify({ address: addressInput }),
         });
         if (res.ok) {
           const geo = await res.json();
@@ -125,17 +106,17 @@ export function SupplierFinderPanel({
             lat: geo.lat,
             lng: geo.lng,
             address: geo.displayName || addressInput,
-            milesFromShop: geo.milesFromShop,
-            minutesFromShop: geo.minutesFromShop,
           });
           await runSearch(geo.lat, geo.lng);
           return;
         }
+        setError("Could not locate that address — add city and state and try again.");
       } finally {
         setLoading(false);
       }
+      return;
     }
-    await runSearch();
+    await runSearch(jobLat, jobLng);
   }
 
   async function handleSavePreferred(yard: SupplierYard) {
@@ -156,9 +137,8 @@ export function SupplierFinderPanel({
 
   return (
     <div className="space-y-4">
-      {/* Search Controls */}
       <form
-        onSubmit={handleGeocodeAndSearch}
+        onSubmit={handleSubmit}
         className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3"
       >
         <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
@@ -181,14 +161,14 @@ export function SupplierFinderPanel({
 
           <div className={allowAddressSearch ? "md:col-span-4" : "md:col-span-6"}>
             <label className="block text-[11px] font-semibold uppercase text-slate-500 mb-1">
-              Search Yards (Rock, Mulch, Gravel, Nursery)
+              Search Yards (rock, mulch, gravel, nursery)
             </label>
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="e.g., river rock, hardwood mulch, quarry..."
+                placeholder="e.g., river rock, hardwood mulch..."
                 className="w-full pl-8 pr-3 py-2 text-sm bg-white border border-slate-300 rounded-lg"
               />
             </div>
@@ -220,6 +200,8 @@ export function SupplierFinderPanel({
           </div>
         </div>
 
+        {error && <div className="text-xs text-rose-700 font-medium">{error}</div>}
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1.5">
             {CATEGORIES.map((cat) => (
@@ -238,21 +220,16 @@ export function SupplierFinderPanel({
             ))}
           </div>
           <span className="text-[11px] text-slate-500">
-            Live Routing:{" "}
+            Data source:{" "}
             <strong>
-              {provider === "google"
-                ? "Google Places + OSRM Roads"
-                : "OpenStreetMap + OSRM Road Routing"}
-            </strong>
+              {provider === "google" ? "Google Places + OSRM roads" : "OpenStreetMap + OSRM roads"}
+            </strong>{" "}
+            · always confirm hours by phone
           </span>
         </div>
       </form>
 
-      {/* Interactive Map */}
       <SupplierMap
-        shopLat={shopLat}
-        shopLng={shopLng}
-        shopAddress={shopAddress}
         jobLat={jobLat}
         jobLng={jobLng}
         jobAddress={jobAddress}
@@ -261,20 +238,19 @@ export function SupplierFinderPanel({
         onSelectSupplier={onSelectSupplier}
       />
 
-      {/* Supplier Cards */}
       <div className="space-y-2.5">
         {loading ? (
           <div className="p-8 text-center text-sm text-slate-500 bg-white border border-slate-200 rounded-xl">
-            Scanning nearby rock &amp; mulch yards and calculating road drive times...
+            Scanning yards near the job site and calculating road distances...
           </div>
         ) : suppliers.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500 bg-white border border-slate-200 rounded-xl">
-            No yards matched in this radius. Try expanding to 40 miles or switching
-            category to <strong>All</strong>.
+            No yards matched in this radius. Try 40 miles or category <strong>All</strong>.
           </div>
         ) : (
           suppliers.map((yard) => {
             const isSelected = selectedSupplier?.id === yard.id;
+            const hasPhone = /\d{3}/.test(yard.phone);
             return (
               <div
                 key={yard.id}
@@ -287,9 +263,7 @@ export function SupplierFinderPanel({
                 <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="font-bold text-slate-900 text-sm">
-                        {yard.name}
-                      </h3>
+                      <h3 className="font-bold text-slate-900 text-sm">{yard.name}</h3>
                       <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700">
                         {yard.category}
                       </span>
@@ -317,27 +291,27 @@ export function SupplierFinderPanel({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-                      <a
-                        href={
-                          yard.phone.match(/\d{3}/)
-                            ? `tel:${yard.phone.replace(/[^\d+]/g, "")}`
-                            : undefined
-                        }
-                        className="inline-flex items-center gap-1.5 font-semibold text-brand-700 hover:underline"
-                      >
-                        <Phone className="w-3.5 h-3.5" />
-                        {yard.phone}
-                      </a>
-
+                      {hasPhone ? (
+                        <a
+                          href={`tel:${yard.phone.replace(/[^\d+]/g, "")}`}
+                          className="inline-flex items-center gap-1.5 font-semibold text-brand-700 hover:underline"
+                        >
+                          <Phone className="w-3.5 h-3.5" />
+                          {yard.phone}
+                        </a>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-slate-500">
+                          <Phone className="w-3.5 h-3.5" />
+                          {yard.phone}
+                        </span>
+                      )}
                       <span className="inline-flex items-center gap-1.5 text-slate-700">
                         <Clock className="w-3.5 h-3.5 text-slate-400" />
                         {yard.hours}
                       </span>
                     </div>
 
-                    {(yard.mulchPricePerCY ||
-                      yard.rockPricePerTon ||
-                      yard.deliveryFeeFlat) && (
+                    {(yard.mulchPricePerCY || yard.rockPricePerTon || yard.deliveryFeeFlat) && (
                       <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-semibold text-slate-700">
                         {yard.mulchPricePerCY ? (
                           <span className="bg-emerald-50 text-emerald-800 px-2 py-0.5 rounded">
@@ -351,23 +325,21 @@ export function SupplierFinderPanel({
                         ) : null}
                         {yard.deliveryFeeFlat ? (
                           <span className="bg-sky-50 text-sky-800 px-2 py-0.5 rounded">
-                            Delivery: ${yard.deliveryFeeFlat} flat
+                            Delivery: ${yard.deliveryFeeFlat}/load
                           </span>
                         ) : null}
                       </div>
                     )}
                   </div>
 
-                  {/* Distance & Actions */}
                   <div className="flex flex-row md:flex-col items-center md:items-end justify-between gap-2 shrink-0">
                     <div className="text-left md:text-right tabular-nums">
                       <div className="inline-flex items-center gap-1 text-sm font-bold text-slate-900">
                         <Navigation className="w-3.5 h-3.5 text-brand-600" />
-                        {yard.distanceFromJobMiles ?? "?"} mi to job
+                        {yard.distanceFromJobMiles ?? "?"} mi from job site
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        ~{yard.driveTimeFromJobMins ?? "?"} min drive ·{" "}
-                        {yard.distanceFromShopMiles ?? "?"} mi from shop
+                        ~{yard.driveTimeFromJobMins ?? "?"} min drive
                       </div>
                     </div>
 
@@ -377,14 +349,13 @@ export function SupplierFinderPanel({
                           type="button"
                           onClick={() => handleSavePreferred(yard)}
                           disabled={savingPrefId === yard.id}
-                          title="Save to Preferred Company Yards"
+                          title="Save to Preferred Yards"
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
                         >
                           <BookmarkPlus className="w-3.5 h-3.5" />
                           Save
                         </button>
                       )}
-
                       {onSelectSupplier && (
                         <button
                           type="button"
@@ -398,10 +369,10 @@ export function SupplierFinderPanel({
                           {isSelected ? (
                             <>
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              Selected for Bid
+                              Selected for Contract
                             </>
                           ) : (
-                            "Use Yard for Bid"
+                            "Use Yard for Contract"
                           )}
                         </button>
                       )}

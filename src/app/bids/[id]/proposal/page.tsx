@@ -48,10 +48,11 @@ export default function ClientProposalPage({
           href={`/bids/${bid.id}`}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white"
         >
-          <ArrowLeft className="w-4 h-4" /> Back to Bid
+          <ArrowLeft className="w-4 h-4" /> Back to Contract
         </Link>
         <div className="text-xs text-slate-300">
-          Client-Facing Proposal (Internal costs &amp; margins hidden)
+          Client-Facing Commercial Proposal (Subcontractor payouts &amp; margins
+          hidden)
         </div>
         <button
           onClick={() => window.print()}
@@ -63,7 +64,6 @@ export default function ClientProposalPage({
       </div>
 
       <div className="boss-report-sheet max-w-[8.5in] mx-auto bg-white rounded-xl shadow-lg border border-slate-300 p-8 space-y-6 text-slate-900">
-        {/* Header */}
         <div className="flex justify-between items-start border-b-2 border-brand-800 pb-5">
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 rounded-xl bg-brand-800 text-white flex items-center justify-center">
@@ -74,15 +74,14 @@ export default function ClientProposalPage({
                 {settings.companyName}
               </h1>
               <div className="text-xs text-slate-600">
-                {settings.shopAddress} · {settings.companyPhone} ·{" "}
-                {settings.companyEmail}
+                {settings.companyPhone} · {settings.companyEmail}
               </div>
             </div>
           </div>
 
           <div className="text-right">
             <div className="text-xs uppercase font-bold tracking-widest text-brand-700">
-              Commercial Proposal
+              Commercial Grounds Proposal
             </div>
             <div className="font-mono text-sm font-bold text-slate-900 mt-0.5">
               {bid.bidNumber}
@@ -93,7 +92,6 @@ export default function ClientProposalPage({
           </div>
         </div>
 
-        {/* Client & Property Info */}
         <div className="grid grid-cols-2 gap-6 bg-slate-50 p-4 rounded-xl border border-slate-200 text-sm">
           <div>
             <div className="text-[11px] uppercase font-bold text-slate-500">
@@ -103,10 +101,9 @@ export default function ClientProposalPage({
               {bid.clientName || "Commercial Client"}
             </div>
             {bid.clientContact && (
-              <div className="text-xs text-slate-600">Attn: {bid.clientContact}</div>
-            )}
-            {bid.clientPhone && (
-              <div className="text-xs text-slate-600">{bid.clientPhone}</div>
+              <div className="text-xs text-slate-600">
+                Attn: {bid.clientContact}
+              </div>
             )}
           </div>
           <div>
@@ -123,7 +120,6 @@ export default function ClientProposalPage({
           </div>
         </div>
 
-        {/* Scope of Work */}
         <div>
           <h2 className="text-sm font-bold uppercase tracking-wider text-brand-900 mb-2">
             Proposed Scope of Services — {bid.title}
@@ -134,19 +130,14 @@ export default function ClientProposalPage({
                 <tr className="bg-slate-100 text-xs uppercase text-slate-600 border-b border-slate-200">
                   <th className="py-2.5 px-4">Service Description</th>
                   <th className="py-2.5 px-4 text-right">Quantity</th>
-                  <th className="py-2.5 px-4 text-right">Frequency</th>
+                  <th className="py-2.5 px-4 text-right">Annual Frequency</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {bid.scopeItems.map((item) => (
                   <tr key={item.id}>
-                    <td className="py-2.5 px-4">
-                      <div className="font-semibold text-slate-900">
-                        {item.name}
-                      </div>
-                      {item.notes && (
-                        <div className="text-xs text-slate-500">{item.notes}</div>
-                      )}
+                    <td className="py-2.5 px-4 font-semibold text-slate-900">
+                      {item.name}
                     </td>
                     <td className="py-2.5 px-4 text-right tabular-nums text-slate-700">
                       {item.quantity} {item.unit}
@@ -163,31 +154,29 @@ export default function ClientProposalPage({
           </div>
         </div>
 
-        {/* Investment Summary */}
         <div className="bg-brand-950 text-white rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 tabular-nums">
           <div>
             <div className="text-xs uppercase tracking-wider text-brand-200 font-semibold">
               Total Commercial Investment
             </div>
             <div className="text-xs text-brand-100/80 mt-1">
-              Includes all labor, commercial-grade materials, hauling, fuel,
-              equipment, and site cleanup.
+              Turnkey managed commercial grounds program including vetted field
+              crews, materials, quality inspections, and site cleanup.
             </div>
           </div>
           <div className="text-right shrink-0">
             <div className="text-3xl font-extrabold">
-              {formatCurrency(fin.finalBidPrice)}
+              {formatCurrency(fin.finalContractPrice)}
             </div>
             {bid.contractMonths > 1 && (
               <div className="text-sm font-semibold text-brand-200 mt-0.5">
-                Equal Monthly Billing: {formatCurrencyWhole(fin.monthlyPrice)} /
-                month ({bid.contractMonths} months)
+                Equal Monthly Billing: {formatCurrencyWhole(fin.monthlyBilling)}{" "}
+                / month ({bid.contractMonths} months)
               </div>
             )}
           </div>
         </div>
 
-        {/* Exclusions & Terms */}
         <div className="text-xs text-slate-600 space-y-2 border-t border-slate-200 pt-4">
           <div>
             <strong className="text-slate-900">Exclusions &amp; Conditions:</strong>{" "}
@@ -195,12 +184,10 @@ export default function ClientProposalPage({
           </div>
           <div>
             <strong className="text-slate-900">Payment Terms:</strong> Net 30
-            from invoice date for approved commercial accounts. 50% material
-            deposit required on enhancements exceeding $10,000.
+            from invoice date for approved commercial accounts.
           </div>
         </div>
 
-        {/* Client Acceptance */}
         <div className="grid grid-cols-2 gap-8 pt-6 border-t border-slate-200 text-xs text-slate-700">
           <div className="space-y-4">
             <div className="font-bold text-slate-900 uppercase">

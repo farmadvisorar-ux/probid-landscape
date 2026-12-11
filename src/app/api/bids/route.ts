@@ -16,50 +16,56 @@ export async function POST(req: NextRequest) {
     const body = (await req.json()) as Partial<Bid>;
     const db = readDb();
     const now = new Date().toISOString();
-    const nextNum = 104 + db.bids.length;
+    const nextNum = 201 + db.bids.length;
     const id = `bid-${Date.now()}`;
 
     const newBid: Bid = {
       id,
-      bidNumber: body.bidNumber || `PB-${new Date().getFullYear()}-${nextNum}`,
-      title: body.title || "New Commercial Landscape Bid",
+      bidNumber: body.bidNumber || `HLP-${new Date().getFullYear()}-${nextNum}`,
+      title: body.title || "New Commercial Grounds Contract",
       clientName: body.clientName || "",
       clientContact: body.clientContact || "",
       clientEmail: body.clientEmail || "",
       clientPhone: body.clientPhone || "",
       propertyName: body.propertyName || "",
       propertyType: body.propertyType || "Office Park",
-      jobAddress: body.jobAddress || db.settings.shopAddress,
-      contractType: body.contractType || "Enhancement / Install",
+      jobAddress: body.jobAddress || "Dallas, TX",
+      contractType: body.contractType || "Annual Commercial Maintenance",
       estimatorName: body.estimatorName || "Lead Estimator",
       status: body.status || "Draft",
       createdAt: now,
       updatedAt: now,
       startDate: body.startDate || now.slice(0, 10),
       endDate: body.endDate || now.slice(0, 10),
-      contractMonths: body.contractMonths || 1,
+      contractMonths: body.contractMonths || 12,
       scopeItems: body.scopeItems || [],
-      equipmentItems: body.equipmentItems || [],
       otherExpenses: body.otherExpenses || [],
-      logistics: body.logistics || {
-        jobLat: db.settings.shopLat,
-        jobLng: db.settings.shopLng,
-        shopToJobMiles: 10,
-        shopToJobMins: 18,
-        selectedVehicleId: db.settings.fleetVehicles[0]?.id || "veh-dump-f450",
-        crewSize: 3,
-        primaryLaborRoleId: db.settings.laborRoles[0]?.id || "role-crew",
-        haulMode: "self-haul",
-        selectedSupplier: null,
-        tollsPerTrip: 0,
-        additionalMobilizationTrips: 0,
+      subcontractor: body.subcontractor || {
+        companyName: "",
+        contactName: "",
+        phone: "",
+        email: "",
+        lumpSumQuoteOverride: null,
+        coiVerified: false,
+        notes: "",
       },
-      customTargetPrice: body.customTargetPrice ?? null,
-      overheadOverridePercent: body.overheadOverridePercent ?? null,
+      logistics: body.logistics || {
+        jobLat: 32.8998,
+        jobLng: -96.8203,
+        materialSupplyMode: "company-direct",
+        selectedSupplier: null,
+        deliveryFeeFlat: 135,
+        estimatedDeliveryLoads: 1,
+        siteInspectionVisits: db.settings.defaultSiteVisitsPerYear || 12,
+        roundTripInspectionMiles: 25,
+        tollsAndParkingPerVisit: 0,
+        gasAllowanceOverride: null,
+      },
+      customContractPrice: body.customContractPrice ?? null,
       notes: body.notes || "",
       exclusions:
         body.exclusions ||
-        "Excludes underground utility relocation, pre-existing irrigation defects, and permits unless specified.",
+        "Excludes underground utility relocation, pre-existing irrigation defects, and tree work above 12 ft unless specified.",
     };
 
     db.bids.unshift(newBid);

@@ -6,17 +6,17 @@ import {
   AlertTriangle,
   ArrowLeft,
   Calculator,
+  Car,
   CheckCircle2,
   FileCheck2,
   FileText,
-  Fuel,
+  Handshake,
   MapPin,
   Plus,
   Save,
   Send,
+  ShieldCheck,
   Trash2,
-  Truck,
-  Wrench,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { SupplierFinderPanel } from "@/components/SupplierFinderPanel";
@@ -26,8 +26,6 @@ import {
   calculateRockTons,
   formatCurrency,
   formatCurrencyWhole,
-  getScopeItemManHours,
-  getScopeItemMaterialCost,
 } from "@/lib/pricing";
 import {
   Bid,
@@ -38,7 +36,7 @@ import {
   SupplierYard,
 } from "@/types";
 
-type TabId = "details" | "scope" | "logistics" | "pricing";
+type TabId = "details" | "scope" | "sub-yards" | "review";
 
 export default function BidBuilderPage({
   params,
@@ -52,11 +50,11 @@ export default function BidBuilderPage({
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState("");
   const [geocoding, setGeocoding] = useState(false);
-  const [selectedProdRateId, setSelectedProdRateId] = useState("");
+  const [selectedBookId, setSelectedBookId] = useState("");
 
-  // Quick Bulk Material Calculator state
+  // Quick Bulk Mulch / Rock / Soil Calculator
   const [calcType, setCalcType] = useState<"mulch" | "rock" | "soil">("mulch");
-  const [calcSqFt, setCalcSqFt] = useState(2500);
+  const [calcSqFt, setCalcSqFt] = useState(3240);
   const [calcDepth, setCalcDepth] = useState(3);
   const [calcWaste, setCalcWaste] = useState(10);
 
@@ -68,8 +66,8 @@ export default function BidBuilderPage({
         if (d.settings) {
           setSettings(d.settings);
           setCalcWaste(d.settings.defaultWasteFactorPercent || 10);
-          if (d.settings.productionRates?.[0]) {
-            setSelectedProdRateId(d.settings.productionRates[0].id);
+          if (d.settings.priceBook?.[0]) {
+            setSelectedBookId(d.settings.priceBook[0].id);
           }
         }
       });
@@ -100,17 +98,13 @@ export default function BidBuilderPage({
   }
 
   async function handleGeocodeJob() {
-    if (!bid || !settings || !bid.jobAddress.trim()) return;
+    if (!bid || !bid.jobAddress.trim()) return;
     setGeocoding(true);
     try {
       const res = await fetch("/api/geocode", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          address: bid.jobAddress,
-          fromLat: settings.shopLat,
-          fromLng: settings.shopLng,
-        }),
+        body: JSON.stringify({ address: bid.jobAddress }),
       });
       if (res.ok) {
         const geo = await res.json();
@@ -120,8 +114,6 @@ export default function BidBuilderPage({
             ...bid.logistics,
             jobLat: geo.lat,
             jobLng: geo.lng,
-            shopToJobMiles: geo.milesFromShop,
-            shopToJobMins: geo.minutesFromShop,
           },
         });
       }
@@ -130,22 +122,26 @@ export default function BidBuilderPage({
     }
   }
 
-  function addScopeFromLibrary() {
+  function addScopeFromPriceBook() {
     if (!bid || !settings) return;
-    const pr = settings.productionRates.find((p) => p.id === selectedProdRateId);
-    if (!pr) return;
+    const pb = settings.priceBook.find((p) => p.id === selectedBookId);
+    if (!pb) return;
 
     const newItem: BidScopeItem = {
       id: `sc-${Date.now()}`,
-      productionRateId: pr.id,
-      name: pr.name,
-      category: pr.category,
-      quantity: pr.isBulkMaterial ? 10 : 25,
-      unit: pr.unit,
-      bulkMaterialType: pr.isBulkMaterial || null,
-      standardUnitsPerManHour: pr.unitsPerManHour,
-      visitsPerYear: bid.contractType === "Commercial Maintenance" ? 32 : 1,
-      materialCostPerUnit: pr.defaultMaterialCostPerUnit,
+      priceBookId: pb.id,
+      name: pb.name,
+      category: pb.category,
+      quantity: pb.isBulkMaterial ? 15 : 50,
+      unit: pb.unit,
+      visitsPerYear:
+        bid.contractType === "Commercial Enhancement / Install"
+          ? 1
+          : pb.defaultVisitsPerYear,
+      standardClientRate: pb.setClientRate,
+      targetSubRate: pb.targetSubRate,
+      directMaterialCostPerUnit: pb.defaultMaterialCostPerUnit,
+      bulkMaterialType: pb.isBulkMaterial || null,
     };
     setBid({ ...bid, scopeItems: [...bid.scopeItems, newItem] });
   }
@@ -157,52 +153,51 @@ export default function BidBuilderPage({
         ? calculateRockTons(calcSqFt, calcDepth, calcWaste)
         : calculateCubicYards(calcSqFt, calcDepth, calcWaste);
 
-    const matchingRate = settings.productionRates.find(
-      (p) => p.isBulkMaterial === calcType
-    );
+    const pb = settings.priceBook.find((p) => p.isBulkMaterial === calcType);
     const sup = bid.logistics.selectedSupplier;
-    const matCost =
+    const directMatCost =
       calcType === "mulch"
-        ? sup?.mulchPricePerCY ?? matchingRate?.defaultMaterialCostPerUnit ?? 38
+        ? sup?.mulchPricePerCY ?? pb?.defaultMaterialCostPerUnit ?? 36
         : calcType === "rock"
-        ? sup?.rockPricePerTon ?? matchingRate?.defaultMaterialCostPerUnit ?? 78
-        : sup?.soilPricePerCY ?? matchingRate?.defaultMaterialCostPerUnit ?? 44;
+        ? sup?.rockPricePerTon ?? pb?.defaultMaterialCostPerUnit ?? 74
+        : sup?.soilPricePerCY ?? pb?.defaultMaterialCostPerUnit ?? 40;
 
     const newItem: BidScopeItem = {
       id: `sc-${Date.now()}`,
-      productionRateId: matchingRate?.id,
+      priceBookId: pb?.id,
       name:
         calcType === "mulch"
-          ? `Hardwood Mulch Install (${calcSqFt.toLocaleString()} sq ft @ ${calcDepth}")`
+          ? `Hardwood Mulch Installed (${calcSqFt.toLocaleString()} sq ft @ ${calcDepth}")`
           : calcType === "rock"
-          ? `Commercial River Rock / Gravel (${calcSqFt.toLocaleString()} sq ft @ ${calcDepth}")`
-          : `Screened Topsoil / Bed Mix (${calcSqFt.toLocaleString()} sq ft @ ${calcDepth}")`,
+          ? `Commercial River Rock Installed (${calcSqFt.toLocaleString()} sq ft @ ${calcDepth}")`
+          : `Screened Topsoil Installed (${calcSqFt.toLocaleString()} sq ft @ ${calcDepth}")`,
       category: calcType === "rock" ? "Rock & Hardscape" : "Beds & Mulch",
       quantity: qty,
       unit: calcType === "rock" ? "Ton" : "CY",
       areaSqFt: calcSqFt,
       depthInches: calcDepth,
       wasteFactorPercent: calcWaste,
-      bulkMaterialType: calcType,
-      standardUnitsPerManHour: matchingRate?.unitsPerManHour ?? 1.1,
       visitsPerYear: 1,
-      materialCostPerUnit: matCost,
+      standardClientRate:
+        pb?.setClientRate ?? (calcType === "rock" ? 245 : 115),
+      targetSubRate: pb?.targetSubRate ?? (calcType === "rock" ? 85 : 42),
+      directMaterialCostPerUnit: directMatCost,
+      bulkMaterialType: calcType,
     };
     setBid({ ...bid, scopeItems: [...bid.scopeItems, newItem] });
   }
 
   function handleSelectSupplier(yard: SupplierYard) {
     if (!bid) return;
-    // Also update bulk material unit costs if supplier has preferred pricing
     const updatedScope = bid.scopeItems.map((item) => {
       if (item.bulkMaterialType === "mulch" && yard.mulchPricePerCY) {
-        return { ...item, materialCostPerUnit: yard.mulchPricePerCY };
+        return { ...item, directMaterialCostPerUnit: yard.mulchPricePerCY };
       }
       if (item.bulkMaterialType === "rock" && yard.rockPricePerTon) {
-        return { ...item, materialCostPerUnit: yard.rockPricePerTon };
+        return { ...item, directMaterialCostPerUnit: yard.rockPricePerTon };
       }
       if (item.bulkMaterialType === "soil" && yard.soilPricePerCY) {
-        return { ...item, materialCostPerUnit: yard.soilPricePerCY };
+        return { ...item, directMaterialCostPerUnit: yard.soilPricePerCY };
       }
       return item;
     });
@@ -213,6 +208,8 @@ export default function BidBuilderPage({
       logistics: {
         ...bid.logistics,
         selectedSupplier: yard,
+        deliveryFeeFlat:
+          yard.deliveryFeeFlat ?? bid.logistics.deliveryFeeFlat ?? 135,
       },
     });
   }
@@ -221,30 +218,34 @@ export default function BidBuilderPage({
     return (
       <AppShell>
         <div className="max-w-7xl mx-auto p-8 text-slate-500">
-          Loading commercial bid workspace...
+          Loading commercial contract estimator...
         </div>
       </AppShell>
     );
   }
 
   const tabs: { id: TabId; label: string; badge?: string }[] = [
-    { id: "details", label: "1. Property & Contract" },
-    { id: "scope", label: "2. Scope & Calculators", badge: `${bid.scopeItems.length}` },
+    { id: "details", label: "1. Property & Contract Terms" },
     {
-      id: "logistics",
-      label: "3. Rock/Mulch Yards & Fuel",
-      badge: fin.estimatedHaulTrips > 0 ? `${fin.estimatedHaulTrips} trips` : undefined,
+      id: "scope",
+      label: "2. Set-Price Scope & Calculators",
+      badge: `${bid.scopeItems.length}`,
     },
     {
-      id: "pricing",
-      label: "4. Equipment, Overhead & Pricing",
+      id: "sub-yards",
+      label: "3. Subcontractor, Travel & Rock/Mulch Yards",
+      badge: bid.logistics.selectedSupplier ? "Yard Set" : undefined,
+    },
+    {
+      id: "review",
+      label: "4. Expenses, Margin & Boss Sign-Off",
       badge: `${fin.grossMarginPercent.toFixed(0)}% GM`,
     },
   ];
 
   return (
     <AppShell>
-      {/* Sticky Financial Summary Bar */}
+      {/* Sticky Contract Financial Summary Bar */}
       <div className="bg-white border-b border-slate-200 sticky top-16 z-30 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -266,16 +267,15 @@ export default function BidBuilderPage({
               </div>
               <div className="text-xs text-slate-500 truncate">
                 {bid.propertyName || bid.clientName || "Commercial Property"} ·{" "}
-                {bid.contractType}
+                {bid.contractType} · 100% Subcontracted
               </div>
             </div>
           </div>
 
-          {/* Live Numbers */}
           <div className="flex flex-wrap items-center gap-3 sm:gap-5 tabular-nums">
             <div>
               <div className="text-[10px] uppercase font-semibold text-slate-500">
-                Direct Cost
+                Sub + Direct Cost
               </div>
               <div className="text-sm font-bold text-slate-800">
                 {formatCurrencyWhole(fin.totalDirectCost)}
@@ -283,10 +283,10 @@ export default function BidBuilderPage({
             </div>
             <div>
               <div className="text-[10px] uppercase font-semibold text-slate-500">
-                Bid Price
+                Contract Price
               </div>
               <div className="text-base font-extrabold text-brand-800">
-                {formatCurrencyWhole(fin.finalBidPrice)}
+                {formatCurrencyWhole(fin.finalContractPrice)}
               </div>
             </div>
             <div>
@@ -368,13 +368,12 @@ export default function BidBuilderPage({
         </div>
       </div>
 
-      {/* Guardrail Banner if Alerts */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5">
         {fin.alerts.length > 0 && (
           <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 space-y-1">
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-900">
               <AlertTriangle className="w-4 h-4 text-amber-600" />
-              Pricing Guide Guardrail Alerts ({fin.alerts.length})
+              Set-Price &amp; Margin Guardrail Alerts ({fin.alerts.length})
             </div>
             <ul className="text-xs text-amber-900 list-disc pl-5 space-y-0.5">
               {fin.alerts.map((a, idx) => (
@@ -384,16 +383,16 @@ export default function BidBuilderPage({
           </div>
         )}
 
-        {/* TAB 1: PROPERTY & CONTRACT DETAILS */}
+        {/* TAB 1: PROPERTY & CONTRACT TERMS */}
         {activeTab === "details" && (
           <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-5">
             <h2 className="font-bold text-lg text-slate-900">
-              Commercial Property &amp; Contract Details
+              Commercial Property &amp; Contract Terms
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-sm">
               <div className="lg:col-span-2">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Bid / Project Title
+                  Contract / Bid Title
                 </label>
                 <input
                   value={bid.title}
@@ -403,7 +402,7 @@ export default function BidBuilderPage({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Estimator Name
+                  Estimator / Account Manager
                 </label>
                 <input
                   value={bid.estimatorName}
@@ -416,7 +415,7 @@ export default function BidBuilderPage({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Client / Management Company
+                  Client / Property Management Co.
                 </label>
                 <input
                   value={bid.clientName}
@@ -428,7 +427,7 @@ export default function BidBuilderPage({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Commercial Property Name
+                  Property Name
                 </label>
                 <input
                   value={bid.propertyName}
@@ -478,16 +477,21 @@ export default function BidBuilderPage({
                     setBid({
                       ...bid,
                       contractType: ct,
-                      contractMonths: ct === "Commercial Maintenance" ? 12 : 1,
+                      contractMonths:
+                        ct === "Commercial Enhancement / Install"
+                          ? 1
+                          : ct === "Multi-Year Commercial Contract"
+                          ? 24
+                          : 12,
                     });
                   }}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg"
                 >
                   {[
-                    "Commercial Maintenance",
-                    "Enhancement / Install",
-                    "Seasonal Cleanup",
-                    "Snow & Ice",
+                    "Annual Commercial Maintenance",
+                    "Multi-Year Commercial Contract",
+                    "Commercial Enhancement / Install",
+                    "Seasonal Cleanup / Snow",
                   ].map((ct) => (
                     <option key={ct} value={ct}>
                       {ct}
@@ -517,11 +521,10 @@ export default function BidBuilderPage({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Client Contact &amp; Phone
+                  Client Contact Name
                 </label>
                 <input
                   value={bid.clientContact}
-                  placeholder="Property Manager Name"
                   onChange={(e) =>
                     setBid({ ...bid, clientContact: e.target.value })
                   }
@@ -531,8 +534,8 @@ export default function BidBuilderPage({
 
               <div className="lg:col-span-3">
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Commercial Job Site Address (auto-calculates road miles &amp; drive
-                  time from Shop)
+                  Commercial Job Site Address (pins the map &amp; finds closest rock /
+                  mulch yards to this site)
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -549,28 +552,19 @@ export default function BidBuilderPage({
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-700 hover:bg-brand-800 text-white text-xs font-semibold"
                   >
                     <MapPin className="w-3.5 h-3.5" />
-                    {geocoding ? "Calculating..." : "Calculate Distance from Shop"}
+                    {geocoding ? "Pinning..." : "Pin Job Site GPS"}
                   </button>
                 </div>
-                <div className="text-xs text-slate-500 mt-1.5 flex flex-wrap gap-4">
-                  <span>
-                    Shop → Site:{" "}
-                    <strong>
-                      {bid.logistics.shopToJobMiles} mi (~{bid.logistics.shopToJobMins}{" "}
-                      min)
-                    </strong>
-                  </span>
-                  <span className="font-mono text-[11px]">
-                    GPS: {bid.logistics.jobLat.toFixed(4)},{" "}
-                    {bid.logistics.jobLng.toFixed(4)}
-                  </span>
+                <div className="text-[11px] text-slate-500 mt-1 font-mono">
+                  Job Site GPS: {bid.logistics.jobLat.toFixed(4)},{" "}
+                  {bid.logistics.jobLng.toFixed(4)}
                 </div>
               </div>
 
               <div className="lg:col-span-3 grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    Internal Job Notes (shown on Boss 1-Pager)
+                    Internal Notes (shown on 1-Page Boss Report)
                   </label>
                   <textarea
                     rows={3}
@@ -597,15 +591,15 @@ export default function BidBuilderPage({
           </div>
         )}
 
-        {/* TAB 2: SCOPE & MATERIAL CALCULATORS */}
+        {/* TAB 2: ACROSS-THE-BOARD SET-PRICE SCOPE & CALCULATORS */}
         {activeTab === "scope" && (
           <div className="space-y-5">
-            {/* Instant Mulch / Rock / Soil Volume Calculator */}
+            {/* Bulk Mulch & Rock Calculator */}
             <div className="bg-brand-950 text-white rounded-xl p-5 shadow-sm">
               <div className="flex items-center gap-2 font-bold text-sm mb-3">
                 <Calculator className="w-4 h-4 text-brand-200" />
-                Bulk Mulch, River Rock &amp; Soil Calculator (Auto-Adds to Scope &amp;
-                Haul Trips)
+                Bulk Mulch, River Rock &amp; Soil Calculator (Applies Across-the-Board
+                Set Pricing)
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 items-end text-sm">
                 <div>
@@ -649,7 +643,7 @@ export default function BidBuilderPage({
                 </div>
                 <div>
                   <label className="block text-[11px] text-brand-200 mb-1">
-                    Waste/Compact %
+                    Waste %
                   </label>
                   <input
                     type="number"
@@ -674,33 +668,41 @@ export default function BidBuilderPage({
                     onClick={addBulkCalculatedItem}
                     className="w-full bg-brand-500 hover:bg-brand-600 text-white font-semibold py-2.5 px-3 rounded-lg text-xs inline-flex items-center justify-center gap-1"
                   >
-                    <Plus className="w-4 h-4" /> Add to Bid
+                    <Plus className="w-4 h-4" /> Add to Scope
                   </button>
                 </div>
               </div>
             </div>
 
-            {/* Add from Standardized Production Rate Library */}
+            {/* Set-Price Scope Table */}
             <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <h2 className="font-bold text-slate-900">
-                  Scope of Work Line Items (Standardized Production Rates)
-                </h2>
+                <div>
+                  <h2 className="font-bold text-slate-900">
+                    Commercial Contract Scope (Across-the-Board Set Pricing vs. Sub
+                    Payout)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Client rates are locked to your Company Set-Price Book. Any
+                    discount or high sub quote is flagged automatically.
+                  </p>
+                </div>
+
                 <div className="flex gap-2">
                   <select
-                    value={selectedProdRateId}
-                    onChange={(e) => setSelectedProdRateId(e.target.value)}
+                    value={selectedBookId}
+                    onChange={(e) => setSelectedBookId(e.target.value)}
                     className="px-3 py-2 border border-slate-300 rounded-lg text-xs font-medium bg-white max-w-xs"
                   >
-                    {settings.productionRates.map((pr) => (
-                      <option key={pr.id} value={pr.id}>
-                        {pr.name} ({pr.unitsPerManHour} {pr.unit}/hr)
+                    {settings.priceBook.map((pb) => (
+                      <option key={pb.id} value={pb.id}>
+                        {pb.name} (${pb.setClientRate}/{pb.unit})
                       </option>
                     ))}
                   </select>
                   <button
                     type="button"
-                    onClick={addScopeFromLibrary}
+                    onClick={addScopeFromPriceBook}
                     className="inline-flex items-center gap-1 px-3.5 py-2 bg-brand-700 hover:bg-brand-800 text-white rounded-lg text-xs font-semibold shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add Service
@@ -712,25 +714,23 @@ export default function BidBuilderPage({
                 <table className="w-full text-sm text-left border-collapse">
                   <thead>
                     <tr className="text-[11px] uppercase text-slate-500 border-b border-slate-200 bg-slate-50">
-                      <th className="py-2.5 px-3">Service / Task</th>
+                      <th className="py-2.5 px-3">Contract Service</th>
                       <th className="py-2.5 px-2">Qty</th>
                       <th className="py-2.5 px-2">Unit</th>
                       <th className="py-2.5 px-2">Visits/Yr</th>
-                      <th className="py-2.5 px-2">Prod. Rate (U/Hr)</th>
-                      <th className="py-2.5 px-2">Mat. $/Unit</th>
-                      <th className="py-2.5 px-2 text-right">Man-Hrs</th>
-                      <th className="py-2.5 px-2 text-right">Mat. Cost</th>
+                      <th className="py-2.5 px-2 text-brand-800">
+                        Set Client $/U
+                      </th>
+                      <th className="py-2.5 px-2">Sub Pay $/U</th>
+                      <th className="py-2.5 px-2 text-right">Client Total</th>
+                      <th className="py-2.5 px-2 text-right">Sub Cost</th>
+                      <th className="py-2.5 px-2 text-right">Margin</th>
                       <th className="py-2.5 px-2"></th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {bid.scopeItems.map((item, idx) => {
-                      const hrs = getScopeItemManHours(item);
-                      const matCost = getScopeItemMaterialCost(item);
-                      const isOverridden =
-                        item.overrideUnitsPerManHour &&
-                        item.overrideUnitsPerManHour !==
-                          item.standardUnitsPerManHour;
+                      const comp = fin.lines[idx];
                       return (
                         <tr key={item.id}>
                           <td className="py-2.5 px-3">
@@ -785,52 +785,67 @@ export default function BidBuilderPage({
                           <td className="py-2.5 px-2">
                             <input
                               type="number"
-                              step="0.1"
+                              step="0.25"
                               value={
-                                item.overrideUnitsPerManHour ??
-                                item.standardUnitsPerManHour
+                                item.overrideClientRate ??
+                                item.standardClientRate
                               }
                               onChange={(e) => {
-                                const val = parseFloat(e.target.value) || 0.1;
+                                const val = parseFloat(e.target.value) || 0;
                                 const next = [...bid.scopeItems];
                                 next[idx] = {
                                   ...item,
-                                  overrideUnitsPerManHour:
-                                    val === item.standardUnitsPerManHour
-                                      ? null
-                                      : val,
+                                  overrideClientRate:
+                                    val === item.standardClientRate ? null : val,
                                 };
                                 setBid({ ...bid, scopeItems: next });
                               }}
-                              className={`w-20 px-2 py-1 border rounded text-xs tabular-nums ${
-                                isOverridden
-                                  ? "border-amber-400 bg-amber-50 font-semibold"
-                                  : "border-slate-200"
+                              className={`w-20 px-2 py-1 border rounded text-xs font-bold tabular-nums ${
+                                comp?.isClientRateDiscounted
+                                  ? "border-amber-400 bg-amber-50 text-amber-900"
+                                  : "border-brand-200 bg-brand-50/40 text-brand-900"
                               }`}
                             />
                           </td>
                           <td className="py-2.5 px-2">
                             <input
                               type="number"
-                              step="1"
-                              value={item.materialCostPerUnit}
+                              step="0.25"
+                              value={item.actualSubRate ?? item.targetSubRate}
                               onChange={(e) => {
+                                const val = parseFloat(e.target.value) || 0;
                                 const next = [...bid.scopeItems];
                                 next[idx] = {
                                   ...item,
-                                  materialCostPerUnit:
-                                    parseFloat(e.target.value) || 0,
+                                  actualSubRate:
+                                    val === item.targetSubRate ? null : val,
                                 };
                                 setBid({ ...bid, scopeItems: next });
                               }}
-                              className="w-20 px-2 py-1 border border-slate-200 rounded text-xs tabular-nums"
+                              className={`w-20 px-2 py-1 border rounded text-xs tabular-nums ${
+                                comp?.isSubRateOverTarget
+                                  ? "border-rose-300 bg-rose-50 font-semibold"
+                                  : "border-slate-200"
+                              }`}
                             />
                           </td>
-                          <td className="py-2.5 px-2 text-right text-xs font-semibold tabular-nums">
-                            {hrs.toFixed(1)}h
+                          <td className="py-2.5 px-2 text-right text-xs font-bold text-slate-900 tabular-nums">
+                            {formatCurrencyWhole(comp?.lineClientTotal || 0)}
                           </td>
-                          <td className="py-2.5 px-2 text-right text-xs font-semibold tabular-nums">
-                            {formatCurrencyWhole(matCost)}
+                          <td className="py-2.5 px-2 text-right text-xs text-slate-700 tabular-nums">
+                            {formatCurrencyWhole(comp?.lineTotalCost || 0)}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-xs font-bold tabular-nums">
+                            <span
+                              className={
+                                (comp?.lineMarginPercent || 0) >=
+                                settings.minGrossMarginPercent
+                                  ? "text-emerald-700"
+                                  : "text-rose-700"
+                              }
+                            >
+                              {(comp?.lineMarginPercent || 0).toFixed(0)}%
+                            </span>
                           </td>
                           <td className="py-2.5 px-2 text-right">
                             <button
@@ -855,322 +870,358 @@ export default function BidBuilderPage({
                 </table>
               </div>
 
-              <div className="flex flex-wrap justify-between items-center pt-2 border-t border-slate-100 text-xs text-slate-600">
+              <div className="flex flex-wrap justify-between items-center pt-2 border-t border-slate-100 text-xs text-slate-600 tabular-nums">
                 <div>
-                  Bulk Volumes Detected:{" "}
+                  Bulk Volumes:{" "}
                   <strong>
                     {fin.totalMulchCY} CY Mulch · {fin.totalRockTons} Tons Rock ·{" "}
                     {fin.totalSoilCY} CY Soil
-                  </strong>{" "}
-                  ({fin.estimatedHaulTrips} truck loads)
+                  </strong>
                 </div>
-                <div className="font-bold text-slate-900 tabular-nums">
-                  On-Site Labor: {fin.totalOnSiteManHours} man-hrs (
-                  {fin.estimatedCrewDays} crew days) · Material Subtotal:{" "}
-                  {formatCurrency(fin.materialSubtotal)}
+                <div className="font-bold text-slate-900">
+                  Set-Price Book Total: {formatCurrency(fin.setPriceBookTotal)} ·
+                  Sub Line Payout: {formatCurrency(fin.subcontractorLineTotal)}
                 </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* TAB 3: LIVE ROCK & MULCH YARD FINDER + LOGISTICS & FUEL */}
-        {activeTab === "logistics" && (
+        {/* TAB 3: SUBCONTRACTOR, SITE TRAVEL/GAS & NEAREST ROCK/MULCH YARDS */}
+        {activeTab === "sub-yards" && (
           <div className="space-y-6">
-            {/* Fleet, Crew & Self-Haul vs Delivery Controls */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-              <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
-                <div className="flex items-center gap-2 font-bold text-slate-900">
-                  <Truck className="w-4 h-4 text-brand-600" />
-                  Crew, Fleet Truck &amp; Travel Expense Settings
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              {/* Assigned Subcontractor Card */}
+              <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 font-bold text-slate-900">
+                    <Handshake className="w-4 h-4 text-brand-600" />
+                    Assigned Subcontractor (100% Field Execution)
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={bid.subcontractor.coiVerified}
+                      onChange={(e) =>
+                        setBid({
+                          ...bid,
+                          subcontractor: {
+                            ...bid.subcontractor,
+                            coiVerified: e.target.checked,
+                          },
+                        })
+                      }
+                      className="rounded border-slate-300 text-brand-600"
+                    />
+                    COI / Insured Verified
+                  </label>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
-                  <div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                  <div className="sm:col-span-2">
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Crew Labor Role
-                    </label>
-                    <select
-                      value={bid.logistics.primaryLaborRoleId}
-                      onChange={(e) =>
-                        setBid({
-                          ...bid,
-                          logistics: {
-                            ...bid.logistics,
-                            primaryLaborRoleId: e.target.value,
-                          },
-                        })
-                      }
-                      className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-xs"
-                    >
-                      {settings.laborRoles.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.name} ($
-                          {(r.baseHourlyWage * (1 + r.burdenPercent / 100)).toFixed(
-                            2
-                          )}
-                          /hr)
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Crew Size (Men)
+                      Subcontractor Company Name
                     </label>
                     <input
-                      type="number"
-                      min={1}
-                      max={20}
-                      value={bid.logistics.crewSize}
+                      value={bid.subcontractor.companyName}
+                      placeholder="e.g., Regional Commercial Grounds LLC"
                       onChange={(e) =>
                         setBid({
                           ...bid,
-                          logistics: {
-                            ...bid.logistics,
-                            crewSize: Math.max(1, parseInt(e.target.value) || 1),
+                          subcontractor: {
+                            ...bid.subcontractor,
+                            companyName: e.target.value,
                           },
                         })
                       }
-                      className="w-full px-2.5 py-2 border border-slate-300 rounded-lg tabular-nums"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg"
                     />
                   </div>
-
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Assigned Truck / Trailer
-                    </label>
-                    <select
-                      value={bid.logistics.selectedVehicleId}
-                      onChange={(e) =>
-                        setBid({
-                          ...bid,
-                          logistics: {
-                            ...bid.logistics,
-                            selectedVehicleId: e.target.value,
-                          },
-                        })
-                      }
-                      className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-xs"
-                    >
-                      {settings.fleetVehicles.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Shop → Site Miles (1-way)
+                      Contact Name
                     </label>
                     <input
-                      type="number"
-                      step="0.5"
-                      value={bid.logistics.shopToJobMiles}
+                      value={bid.subcontractor.contactName}
                       onChange={(e) =>
                         setBid({
                           ...bid,
-                          logistics: {
-                            ...bid.logistics,
-                            shopToJobMiles: parseFloat(e.target.value) || 0,
+                          subcontractor: {
+                            ...bid.subcontractor,
+                            contactName: e.target.value,
                           },
                         })
                       }
-                      className="w-full px-2.5 py-2 border border-slate-300 rounded-lg tabular-nums"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg"
                     />
                   </div>
-
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Shop → Site Drive (Mins)
+                      Sub Phone
                     </label>
                     <input
-                      type="number"
-                      value={bid.logistics.shopToJobMins}
+                      value={bid.subcontractor.phone}
                       onChange={(e) =>
                         setBid({
                           ...bid,
-                          logistics: {
-                            ...bid.logistics,
-                            shopToJobMins: parseInt(e.target.value) || 0,
+                          subcontractor: {
+                            ...bid.subcontractor,
+                            phone: e.target.value,
                           },
                         })
                       }
-                      className="w-full px-2.5 py-2 border border-slate-300 rounded-lg tabular-nums"
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg"
                     />
                   </div>
-
-                  <div>
+                  <div className="sm:col-span-2">
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Tolls per Round Trip ($)
+                      Optional Lump-Sum Sub Quote Override (leave blank to use
+                      line-item sub total of{" "}
+                      {formatCurrencyWhole(fin.subcontractorLineTotal)})
                     </label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={bid.logistics.tollsPerTrip}
-                      onChange={(e) =>
-                        setBid({
-                          ...bid,
-                          logistics: {
-                            ...bid.logistics,
-                            tollsPerTrip: parseFloat(e.target.value) || 0,
-                          },
-                        })
-                      }
-                      className="w-full px-2.5 py-2 border border-slate-300 rounded-lg tabular-nums"
-                    />
-                  </div>
-                </div>
-
-                {/* Self-Haul vs Supplier Delivery Comparison */}
-                <div className="pt-2 border-t border-slate-100">
-                  <div className="text-xs font-bold text-slate-700 mb-2">
-                    Bulk Material Transport Mode ({fin.estimatedHaulTrips} estimated
-                    loads)
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setBid({
-                          ...bid,
-                          logistics: { ...bid.logistics, haulMode: "self-haul" },
-                        })
-                      }
-                      className={`p-3 rounded-lg border text-left transition-all ${
-                        bid.logistics.haulMode === "self-haul"
-                          ? "border-brand-700 bg-brand-50/70 ring-1 ring-brand-600"
-                          : "border-slate-200 hover:bg-slate-50"
-                      }`}
-                    >
-                      <div className="flex justify-between items-center">
-                        <span className="font-bold text-xs text-slate-900">
-                          Self-Haul w/ Company Truck
-                        </span>
-                        {fin.cheaperHaulOption === "self-haul" &&
-                          fin.estimatedHaulTrips > 0 && (
-                            <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">
-                              Cheaper
-                            </span>
-                          )}
-                      </div>
-                      <div className="text-base font-bold text-slate-900 mt-1 tabular-nums">
-                        {formatCurrency(fin.selfHaulTotalCost)}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        Includes driver labor, fuel &amp; truck wear-and-tear
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setBid({
-                          ...bid,
-                          logistics: {
-                            ...bid.logistics,
-                            haulMode: "supplier-delivery",
-                          },
-                        })
-                      }
-                      className={`p-3 rounded-lg border text-left transition-all ${
-                        bid.logistics.haulMode === "supplier-delivery"
-                          ? "border-brand-700 bg-brand-50/70 ring-1 ring-brand-600"
-                          : "border-slate-200 hover:bg-slate-50"
-                      }`}
-                    >
-                      <div className="flex justify-between items-center">
-                        <span className="font-bold text-xs text-slate-900">
-                          Supplier Yard Delivery
-                        </span>
-                        {fin.cheaperHaulOption === "supplier-delivery" &&
-                          fin.estimatedHaulTrips > 0 && (
-                            <span className="text-[10px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">
-                              Cheaper
-                            </span>
-                          )}
-                      </div>
-                      <div className="text-base font-bold text-slate-900 mt-1 tabular-nums">
-                        {formatCurrency(fin.supplierDeliveryTotalCost)}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        Flat delivery fee — keeps crew on-site producing
-                      </div>
-                    </button>
+                    <div className="flex gap-2">
+                      <input
+                        type="number"
+                        placeholder={fin.subcontractorLineTotal.toFixed(0)}
+                        value={bid.subcontractor.lumpSumQuoteOverride ?? ""}
+                        onChange={(e) =>
+                          setBid({
+                            ...bid,
+                            subcontractor: {
+                              ...bid.subcontractor,
+                              lumpSumQuoteOverride: e.target.value
+                                ? parseFloat(e.target.value)
+                                : null,
+                            },
+                          })
+                        }
+                        className="flex-1 px-3 py-2 border border-slate-300 rounded-lg tabular-nums font-bold"
+                      />
+                      {bid.subcontractor.lumpSumQuoteOverride ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBid({
+                              ...bid,
+                              subcontractor: {
+                                ...bid.subcontractor,
+                                lumpSumQuoteOverride: null,
+                              },
+                            })
+                          }
+                          className="px-3 py-2 text-xs font-semibold bg-slate-100 rounded-lg"
+                        >
+                          Clear
+                        </button>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
               </div>
 
-              {/* Live Fuel & Drive Summary Card */}
-              <div className="bg-slate-900 text-white rounded-xl p-5 shadow-sm space-y-3">
-                <div className="flex items-center gap-2 font-bold text-sm">
-                  <Fuel className="w-4 h-4 text-amber-400" />
-                  Live Fuel, Fleet &amp; Drive Math
+              {/* Material Supply Strategy + Site Inspection Travel & Gas */}
+              <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
+                <div className="flex items-center gap-2 font-bold text-slate-900">
+                  <Car className="w-4 h-4 text-brand-600" />
+                  Material Supply Mode &amp; Site Inspection Travel / Gas
                 </div>
-                <div className="space-y-2 text-xs tabular-nums">
-                  <div className="flex justify-between py-1 border-b border-slate-800">
-                    <span className="text-slate-400">Total Miles Driven</span>
-                    <span className="font-bold">{fin.totalMilesDriven} mi</span>
+
+                {/* Direct-Buy vs Sub-Supplied */}
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBid({
+                        ...bid,
+                        logistics: {
+                          ...bid.logistics,
+                          materialSupplyMode: "company-direct",
+                        },
+                      })
+                    }
+                    className={`p-3 rounded-lg border text-left ${
+                      bid.logistics.materialSupplyMode === "company-direct"
+                        ? "border-brand-700 bg-brand-50/70 ring-1 ring-brand-600"
+                        : "border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="font-bold text-slate-900">
+                      Company Direct-Buys Materials
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      We buy mulch/rock from nearest yard &amp; drop-ship to job
+                      site; sub installs only.
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBid({
+                        ...bid,
+                        logistics: {
+                          ...bid.logistics,
+                          materialSupplyMode: "sub-supplied",
+                        },
+                      })
+                    }
+                    className={`p-3 rounded-lg border text-left ${
+                      bid.logistics.materialSupplyMode === "sub-supplied"
+                        ? "border-brand-700 bg-brand-50/70 ring-1 ring-brand-600"
+                        : "border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="font-bold text-slate-900">
+                      Subcontractor Supplies All
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      Materials bundled inside subcontractor&apos;s quote (no direct
+                      material purchase).
+                    </div>
+                  </button>
+                </div>
+
+                {bid.logistics.materialSupplyMode === "company-direct" && (
+                  <div className="grid grid-cols-2 gap-3 text-xs pt-1">
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">
+                        Yard Delivery Fee ($/load)
+                      </label>
+                      <input
+                        type="number"
+                        value={bid.logistics.deliveryFeeFlat}
+                        onChange={(e) =>
+                          setBid({
+                            ...bid,
+                            logistics: {
+                              ...bid.logistics,
+                              deliveryFeeFlat: parseFloat(e.target.value) || 0,
+                            },
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">
+                        Delivery Loads Needed
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={bid.logistics.estimatedDeliveryLoads}
+                        onChange={(e) =>
+                          setBid({
+                            ...bid,
+                            logistics: {
+                              ...bid.logistics,
+                              estimatedDeliveryLoads: Math.max(
+                                1,
+                                parseInt(e.target.value) || 1
+                              ),
+                            },
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg tabular-nums"
+                      />
+                    </div>
                   </div>
-                  <div className="flex justify-between py-1 border-b border-slate-800">
-                    <span className="text-slate-400">
-                      Fuel (@ ${settings.fuelPricePerGallon}/gal)
-                    </span>
-                    <span className="font-bold">{formatCurrency(fin.fuelCost)}</span>
+                )}
+
+                <div className="pt-2 border-t border-slate-100">
+                  <div className="text-xs font-bold text-slate-700 mb-2">
+                    Account Manager QA Site Visits, Gas &amp; Mileage (No Company
+                    Yard)
                   </div>
-                  <div className="flex justify-between py-1 border-b border-slate-800">
-                    <span className="text-slate-400">Vehicle Wear &amp; Tear</span>
-                    <span className="font-bold">
-                      {formatCurrency(fin.fleetWearTearCost)}
-                    </span>
+                  <div className="grid grid-cols-3 gap-2.5 text-xs">
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">
+                        Site Visits
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={bid.logistics.siteInspectionVisits}
+                        onChange={(e) =>
+                          setBid({
+                            ...bid,
+                            logistics: {
+                              ...bid.logistics,
+                              siteInspectionVisits:
+                                parseInt(e.target.value) || 0,
+                            },
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">
+                        Round-Trip Mi/Visit
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={bid.logistics.roundTripInspectionMiles}
+                        onChange={(e) =>
+                          setBid({
+                            ...bid,
+                            logistics: {
+                              ...bid.logistics,
+                              roundTripInspectionMiles:
+                                parseFloat(e.target.value) || 0,
+                            },
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-600 mb-1">
+                        Tolls/Visit ($)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={bid.logistics.tollsAndParkingPerVisit}
+                        onChange={(e) =>
+                          setBid({
+                            ...bid,
+                            logistics: {
+                              ...bid.logistics,
+                              tollsAndParkingPerVisit:
+                                parseFloat(e.target.value) || 0,
+                            },
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg tabular-nums"
+                      />
+                    </div>
                   </div>
-                  <div className="flex justify-between py-1 border-b border-slate-800">
-                    <span className="text-slate-400">Tolls</span>
-                    <span className="font-bold">{formatCurrency(fin.tollsCost)}</span>
-                  </div>
-                  <div className="flex justify-between py-1 border-b border-slate-800">
-                    <span className="text-slate-400">
-                      Drive-Time Labor ({fin.totalDriveManHours} hrs)
-                    </span>
-                    <span className="font-bold text-amber-300">
-                      {formatCurrency(fin.driveTravelLaborCost)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between pt-2 text-sm">
-                    <span className="font-semibold text-slate-200">
-                      Total Travel &amp; Haul Cost
-                    </span>
-                    <span className="font-extrabold text-emerald-400">
-                      {formatCurrency(
-                        fin.totalFuelAndFleetCost +
-                          fin.driveTravelLaborCost +
-                          fin.materialDeliveryCost
-                      )}
-                    </span>
+                  <div className="text-[11px] text-slate-500 mt-1.5 tabular-nums">
+                    Total QA Travel &amp; Gas:{" "}
+                    <strong className="text-slate-800">
+                      {formatCurrency(fin.totalTravelAndGasCost)}
+                    </strong>{" "}
+                    ({fin.inspectionMilesTotal} mi @ ${settings.irsMileageRate}/mi
+                    + tolls)
                   </div>
                 </div>
               </div>
             </div>
 
-            {/* Embedded Live Rock & Mulch Yard Finder */}
+            {/* Job-Site Centered Live Rock & Mulch Yard Finder */}
             <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-3">
               <div>
                 <h2 className="font-bold text-slate-900">
-                  Find Nearest Rock &amp; Mulch Yard for This Job Site
+                  Nearest Rock &amp; Mulch Yards to Job Site ({bid.jobAddress})
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Click <strong>Use Yard for Bid</strong> to pull its phone number,
-                  store hours, exact road mileage, and contractor pricing directly
-                  into this bid and the 1-Page Boss Report.
+                  Pull phone numbers, store hours, and driving distance directly
+                  to the commercial job site so you or your subcontractor can
+                  coordinate delivery.
                 </p>
               </div>
               <SupplierFinderPanel
-                shopLat={settings.shopLat}
-                shopLng={settings.shopLng}
-                shopAddress={settings.shopAddress}
                 jobLat={bid.logistics.jobLat}
                 jobLng={bid.logistics.jobLng}
                 jobAddress={bid.jobAddress}
@@ -1181,308 +1232,219 @@ export default function BidBuilderPage({
           </div>
         )}
 
-        {/* TAB 4: EQUIPMENT, DISPOSAL, OVERHEAD & PRICING */}
-        {activeTab === "pricing" && (
+        {/* TAB 4: OTHER EXPENSES, MARGIN GUARDRAILS & BOSS SIGN-OFF */}
+        {activeTab === "review" && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Left: Equipment & Other Expenses */}
-            <div className="lg:col-span-7 space-y-5">
-              {/* Equipment */}
-              <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
-                    <Wrench className="w-4 h-4 text-brand-600" />
-                    Equipment Recovery &amp; Rentals
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setBid({
-                        ...bid,
-                        equipmentItems: [
-                          ...bid.equipmentItems,
-                          {
-                            id: `eq-${Date.now()}`,
-                            name: "Mini Skid Steer / Trencher",
-                            type: "Rental",
-                            hoursOrDays: 1,
-                            unit: "Days",
-                            rate: 285,
-                          },
-                        ],
-                      })
-                    }
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add Equipment
-                  </button>
+            <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4 h-fit">
+              <div className="flex items-center justify-between">
+                <div className="font-bold text-slate-900 text-sm">
+                  Other Direct Contract Expenses (Dump Fees, COI/Bond, Permits,
+                  Travel)
                 </div>
-
-                {bid.equipmentItems.length === 0 ? (
-                  <div className="text-xs text-slate-500 py-2">
-                    No special equipment or rentals added.
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {bid.equipmentItems.map((eq, idx) => (
-                      <div
-                        key={eq.id}
-                        className="grid grid-cols-12 gap-2 items-center text-xs"
-                      >
-                        <input
-                          value={eq.name}
-                          onChange={(e) => {
-                            const next = [...bid.equipmentItems];
-                            next[idx] = { ...eq, name: e.target.value };
-                            setBid({ ...bid, equipmentItems: next });
-                          }}
-                          className="col-span-5 px-2.5 py-1.5 border border-slate-200 rounded"
-                        />
-                        <select
-                          value={eq.type}
-                          onChange={(e) => {
-                            const next = [...bid.equipmentItems];
-                            next[idx] = {
-                              ...eq,
-                              type: e.target.value as "Owned" | "Rental",
-                            };
-                            setBid({ ...bid, equipmentItems: next });
-                          }}
-                          className="col-span-2 px-2 py-1.5 border border-slate-200 rounded"
-                        >
-                          <option value="Owned">Owned</option>
-                          <option value="Rental">Rental</option>
-                        </select>
-                        <input
-                          type="number"
-                          value={eq.hoursOrDays}
-                          onChange={(e) => {
-                            const next = [...bid.equipmentItems];
-                            next[idx] = {
-                              ...eq,
-                              hoursOrDays: parseFloat(e.target.value) || 0,
-                            };
-                            setBid({ ...bid, equipmentItems: next });
-                          }}
-                          className="col-span-2 px-2 py-1.5 border border-slate-200 rounded tabular-nums"
-                          placeholder="Qty"
-                        />
-                        <input
-                          type="number"
-                          value={eq.rate}
-                          onChange={(e) => {
-                            const next = [...bid.equipmentItems];
-                            next[idx] = {
-                              ...eq,
-                              rate: parseFloat(e.target.value) || 0,
-                            };
-                            setBid({ ...bid, equipmentItems: next });
-                          }}
-                          className="col-span-2 px-2 py-1.5 border border-slate-200 rounded tabular-nums"
-                          placeholder="$/unit"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setBid({
-                              ...bid,
-                              equipmentItems: bid.equipmentItems.filter(
-                                (x) => x.id !== eq.id
-                              ),
-                            })
-                          }
-                          className="col-span-1 text-slate-400 hover:text-rose-600 flex justify-end"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBid({
+                      ...bid,
+                      otherExpenses: [
+                        ...bid.otherExpenses,
+                        {
+                          id: `exp-${Date.now()}`,
+                          name: "COI / Additional Insured or Dump Fee",
+                          category: "Bond / COI / Insurance",
+                          cost: 250,
+                        },
+                      ],
+                    })
+                  }
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Expense
+                </button>
               </div>
 
-              {/* Disposal, Dump Fees & Subcontractors */}
-              <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-3">
-                <div className="flex items-center justify-between">
-                  <div className="font-bold text-slate-900 text-sm">
-                    Dump / Disposal Fees, Subcontractors &amp; Permits
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setBid({
-                        ...bid,
-                        otherExpenses: [
-                          ...bid.otherExpenses,
-                          {
-                            id: `exp-${Date.now()}`,
-                            name: "Green Waste Dump Fee",
-                            category: "Disposal / Dump",
-                            cost: 120,
-                          },
-                        ],
-                      })
-                    }
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-brand-700"
-                  >
-                    <Plus className="w-3.5 h-3.5" /> Add Expense
-                  </button>
+              {bid.otherExpenses.length === 0 ? (
+                <div className="text-xs text-slate-500 py-3">
+                  No extra direct expenses added.
                 </div>
-
-                {bid.otherExpenses.length === 0 ? (
-                  <div className="text-xs text-slate-500 py-2">
-                    No dump fees or subcontractor expenses added.
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {bid.otherExpenses.map((exp, idx) => (
-                      <div
-                        key={exp.id}
-                        className="grid grid-cols-12 gap-2 items-center text-xs"
+              ) : (
+                <div className="space-y-2">
+                  {bid.otherExpenses.map((exp, idx) => (
+                    <div
+                      key={exp.id}
+                      className="grid grid-cols-12 gap-2 items-center text-xs"
+                    >
+                      <input
+                        value={exp.name}
+                        onChange={(e) => {
+                          const next = [...bid.otherExpenses];
+                          next[idx] = { ...exp, name: e.target.value };
+                          setBid({ ...bid, otherExpenses: next });
+                        }}
+                        className="col-span-5 px-2.5 py-1.5 border border-slate-200 rounded"
+                      />
+                      <select
+                        value={exp.category}
+                        onChange={(e) => {
+                          const next = [...bid.otherExpenses];
+                          next[idx] = {
+                            ...exp,
+                            category: e.target.value as
+                              | "Disposal / Dump Fee"
+                              | "Bond / COI / Insurance"
+                              | "Permits & Fees"
+                              | "Equipment Rental"
+                              | "Travel / Lodging / Per Diem"
+                              | "Other",
+                          };
+                          setBid({ ...bid, otherExpenses: next });
+                        }}
+                        className="col-span-4 px-2 py-1.5 border border-slate-200 rounded"
                       >
-                        <input
-                          value={exp.name}
-                          onChange={(e) => {
-                            const next = [...bid.otherExpenses];
-                            next[idx] = { ...exp, name: e.target.value };
-                            setBid({ ...bid, otherExpenses: next });
-                          }}
-                          className="col-span-6 px-2.5 py-1.5 border border-slate-200 rounded"
-                        />
-                        <select
-                          value={exp.category}
-                          onChange={(e) => {
-                            const next = [...bid.otherExpenses];
-                            next[idx] = {
-                              ...exp,
-                              category: e.target.value as
-                                | "Disposal / Dump"
-                                | "Subcontractor"
-                                | "Permit / Tolls"
-                                | "Other",
-                            };
-                            setBid({ ...bid, otherExpenses: next });
-                          }}
-                          className="col-span-3 px-2 py-1.5 border border-slate-200 rounded"
-                        >
-                          <option value="Disposal / Dump">Disposal / Dump</option>
-                          <option value="Subcontractor">Subcontractor</option>
-                          <option value="Permit / Tolls">Permit / Tolls</option>
-                          <option value="Other">Other</option>
-                        </select>
-                        <input
-                          type="number"
-                          value={exp.cost}
-                          onChange={(e) => {
-                            const next = [...bid.otherExpenses];
-                            next[idx] = {
-                              ...exp,
-                              cost: parseFloat(e.target.value) || 0,
-                            };
-                            setBid({ ...bid, otherExpenses: next });
-                          }}
-                          className="col-span-2 px-2 py-1.5 border border-slate-200 rounded tabular-nums"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setBid({
-                              ...bid,
-                              otherExpenses: bid.otherExpenses.filter(
-                                (x) => x.id !== exp.id
-                              ),
-                            })
-                          }
-                          className="col-span-1 text-slate-400 hover:text-rose-600 flex justify-end"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                        <option value="Disposal / Dump Fee">
+                          Disposal / Dump Fee
+                        </option>
+                        <option value="Bond / COI / Insurance">
+                          Bond / COI / Insurance
+                        </option>
+                        <option value="Permits & Fees">Permits &amp; Fees</option>
+                        <option value="Equipment Rental">
+                          Equipment Rental
+                        </option>
+                        <option value="Travel / Lodging / Per Diem">
+                          Travel / Lodging / Per Diem
+                        </option>
+                        <option value="Other">Other</option>
+                      </select>
+                      <input
+                        type="number"
+                        value={exp.cost}
+                        onChange={(e) => {
+                          const next = [...bid.otherExpenses];
+                          next[idx] = {
+                            ...exp,
+                            cost: parseFloat(e.target.value) || 0,
+                          };
+                          setBid({ ...bid, otherExpenses: next });
+                        }}
+                        className="col-span-2 px-2 py-1.5 border border-slate-200 rounded tabular-nums"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBid({
+                            ...bid,
+                            otherExpenses: bid.otherExpenses.filter(
+                              (x) => x.id !== exp.id
+                            ),
+                          })
+                        }
+                        className="col-span-1 text-slate-400 hover:text-rose-600 flex justify-end"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
-            {/* Right: Pricing & Margin Decision Box */}
-            <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4 h-fit">
-              <h2 className="font-bold text-slate-900">
-                Pricing Tiers &amp; Margin Guardrail Check
-              </h2>
+            <div className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
+              <div className="flex items-center gap-2 font-bold text-slate-900">
+                <ShieldCheck className="w-4 h-4 text-brand-600" />
+                Set-Price Contract Economics
+              </div>
 
               <div className="space-y-2 text-xs tabular-nums">
                 <div className="flex justify-between py-1.5 border-b border-slate-100">
-                  <span className="text-slate-600">Total Direct Cost</span>
-                  <span className="font-bold">
-                    {formatCurrency(fin.totalDirectCost)}
+                  <span className="text-slate-600">
+                    Across-the-Board Set-Price Total
+                  </span>
+                  <span className="font-bold text-brand-800">
+                    {formatCurrency(fin.setPriceBookTotal)}
+                  </span>
+                </div>
+                <div className="flex justify-between py-1.5 border-b border-slate-100">
+                  <span className="text-slate-600">Subcontractor Payout</span>
+                  <span className="font-semibold">
+                    {formatCurrency(fin.subcontractorFinalCost)} (
+                    {fin.subPayoutRatioPercent.toFixed(0)}%)
                   </span>
                 </div>
                 <div className="flex justify-between py-1.5 border-b border-slate-100">
                   <span className="text-slate-600">
-                    Overhead ({settings.overheadPercent}%) + Contingency (
-                    {settings.contingencyPercent}%)
+                    Direct Materials + Tax + Delivery
                   </span>
                   <span className="font-semibold">
-                    {formatCurrency(fin.overheadCost + fin.contingencyCost)}
+                    {formatCurrency(fin.totalDirectMaterialCost)}
                   </span>
                 </div>
                 <div className="flex justify-between py-1.5 border-b border-slate-100">
-                  <span className="text-slate-600 font-semibold">
-                    Break-Even Cost
+                  <span className="text-slate-600">
+                    QA Site Travel / Gas + Other Direct
                   </span>
-                  <span className="font-bold text-slate-900">
-                    {formatCurrency(fin.breakEvenPrice)}
-                  </span>
-                </div>
-                <div className="flex justify-between py-1.5 border-b border-slate-100">
-                  <span className="text-rose-700 font-semibold">
-                    Company Floor ({settings.minGrossMarginPercent}% GM)
-                  </span>
-                  <span className="font-bold text-rose-700">
-                    {formatCurrency(fin.floorPrice)}
+                  <span className="font-semibold">
+                    {formatCurrency(
+                      fin.totalTravelAndGasCost + fin.otherExpensesCost
+                    )}
                   </span>
                 </div>
                 <div className="flex justify-between py-1.5 border-b border-slate-100">
-                  <span className="text-emerald-700 font-semibold">
-                    Recommended Target ({settings.targetGrossMarginPercent}% GM)
+                  <span className="text-slate-600">
+                    Admin Overhead ({settings.overheadAdminPercent}%) +
+                    Contingency ({settings.contingencyPercent}%)
                   </span>
-                  <span className="font-bold text-emerald-700">
-                    {formatCurrency(fin.recommendedTargetPrice)}
+                  <span className="font-semibold">
+                    {formatCurrency(fin.overheadAdminCost + fin.contingencyCost)}
                   </span>
                 </div>
               </div>
 
-              <div className="pt-2">
+              <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Custom Bid Price Override (leave blank to use Recommended Target)
+                  Custom Contract Price Override (blank = exact Set-Price Book)
                 </label>
                 <div className="flex gap-2">
                   <input
                     type="number"
-                    placeholder={fin.recommendedTargetPrice.toFixed(0)}
-                    value={bid.customTargetPrice ?? ""}
+                    placeholder={fin.setPriceBookTotal.toFixed(0)}
+                    value={bid.customContractPrice ?? ""}
                     onChange={(e) =>
                       setBid({
                         ...bid,
-                        customTargetPrice: e.target.value
+                        customContractPrice: e.target.value
                           ? parseFloat(e.target.value)
                           : null,
                       })
                     }
                     className="flex-1 px-3 py-2 border border-slate-300 rounded-lg font-bold tabular-nums"
                   />
-                  {bid.customTargetPrice && (
+                  {bid.customContractPrice ? (
                     <button
                       type="button"
-                      onClick={() => setBid({ ...bid, customTargetPrice: null })}
-                      className="px-3 py-2 text-xs font-semibold bg-slate-100 rounded-lg text-slate-700"
+                      onClick={() =>
+                        setBid({ ...bid, customContractPrice: null })
+                      }
+                      className="px-3 py-2 text-xs font-semibold bg-slate-100 rounded-lg"
                     >
                       Reset
                     </button>
-                  )}
+                  ) : null}
                 </div>
               </div>
 
               <div className="bg-slate-50 rounded-lg p-3.5 border border-slate-200 grid grid-cols-3 gap-2 text-center tabular-nums">
+                <div>
+                  <div className="text-[10px] uppercase text-slate-500 font-semibold">
+                    Gross Profit
+                  </div>
+                  <div className="font-bold text-sm text-slate-900">
+                    {formatCurrencyWhole(fin.grossProfit)}
+                  </div>
+                  <div className="text-[11px] font-bold text-emerald-700">
+                    {fin.grossMarginPercent.toFixed(1)}%
+                  </div>
+                </div>
                 <div>
                   <div className="text-[10px] uppercase text-slate-500 font-semibold">
                     Net Profit
@@ -1496,43 +1458,36 @@ export default function BidBuilderPage({
                 </div>
                 <div>
                   <div className="text-[10px] uppercase text-slate-500 font-semibold">
-                    Rev / Man-Hr
-                  </div>
-                  <div className="font-bold text-sm text-slate-900">
-                    ${fin.revenuePerManHour.toFixed(0)}/hr
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    {fin.totalManHours} hrs
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[10px] uppercase text-slate-500 font-semibold">
                     {bid.contractMonths > 1 ? "Monthly" : "Total"}
                   </div>
                   <div className="font-bold text-sm text-brand-800">
                     {formatCurrencyWhole(
-                      bid.contractMonths > 1 ? fin.monthlyPrice : fin.finalBidPrice
+                      bid.contractMonths > 1
+                        ? fin.monthlyBilling
+                        : fin.finalContractPrice
                     )}
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    {bid.contractMonths > 1 ? `${bid.contractMonths} mos` : "1-time"}
+                    {bid.contractMonths > 1
+                      ? `${bid.contractMonths} mos`
+                      : "1-time"}
                   </div>
                 </div>
               </div>
 
-              <div className="flex flex-col gap-2 pt-1">
+              <div className="flex flex-col gap-2">
                 <button
                   type="button"
                   onClick={() =>
                     saveBid(
                       { status: "Pending Boss Review" },
-                      "Sent to Boss Review!"
+                      "Submitted to Boss!"
                     )
                   }
                   className="w-full inline-flex items-center justify-center gap-2 bg-amber-600 hover:bg-amber-700 text-white font-semibold py-2.5 rounded-lg text-sm"
                 >
                   <Send className="w-4 h-4" />
-                  Submit for Boss 1-Page Review
+                  Submit for 1-Page Boss Review
                 </button>
                 <Link
                   href={`/bids/${bid.id}/boss-report`}

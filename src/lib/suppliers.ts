@@ -37,7 +37,7 @@ export async function geocodeAddress(
       address
     )}`;
     const res = await fetch(url, {
-      headers: { "User-Agent": "ProBidLandscape/1.0 (commercial-estimator)" },
+      headers: { "User-Agent": "ProBidLandscape/2.0 (commercial-contracts)" },
       signal: AbortSignal.timeout(7000),
     });
     const data = await res.json();
@@ -141,7 +141,7 @@ async function searchGooglePlaces(
       weekdayDescriptions?: string[];
     };
     const weekly = regHours?.weekdayDescriptions || [];
-    const todayIdx = (new Date().getDay() + 6) % 7; // Monday=0 in Google weekdayDescriptions
+    const todayIdx = (new Date().getDay() + 6) % 7;
     const hoursSummary = weekly[todayIdx] || weekly[0] || "Call yard to confirm hours";
 
     return {
@@ -198,7 +198,7 @@ async function searchOpenStreetMapYards(
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
-        "User-Agent": "ProBidLandscape/1.0",
+        "User-Agent": "ProBidLandscape/2.0",
       },
       body: `data=${encodeURIComponent(overpassQuery)}`,
       signal: AbortSignal.timeout(9000),
@@ -234,13 +234,15 @@ async function searchOpenStreetMapYards(
       const cityState = [tags["addr:city"], tags["addr:state"], tags["addr:postcode"]]
         .filter(Boolean)
         .join(", ");
-      const address = [street, cityState].filter(Boolean).join(", ") || "See map pin for yard entrance";
+      const address =
+        [street, cityState].filter(Boolean).join(", ") ||
+        "See map pin for yard entrance";
 
       const phone =
         tags.phone ||
         tags["contact:phone"] ||
         tags["phone:mobile"] ||
-        "Not listed in OSM — click to add";
+        "Not listed in OSM";
       const hours =
         tags.opening_hours || "Mon–Fri ~7:00 AM–5:00 PM (confirm with yard)";
 
@@ -266,11 +268,9 @@ async function searchOpenStreetMapYards(
   }
 }
 
-export async function searchSuppliersWithDistances(params: {
+export async function searchSuppliersNearJobSite(params: {
   jobLat: number;
   jobLng: number;
-  shopLat: number;
-  shopLng: number;
   query?: string;
   category?: string;
   radiusMiles?: number;
@@ -282,8 +282,6 @@ export async function searchSuppliersWithDistances(params: {
   const {
     jobLat,
     jobLng,
-    shopLat,
-    shopLng,
     query = "",
     category = "",
     radiusMiles = 25,
@@ -314,7 +312,6 @@ export async function searchSuppliersWithDistances(params: {
     );
   }
 
-  // Merge preferred suppliers first
   const combined: SupplierYard[] = [];
   const seenNames = new Set<string>();
 
@@ -328,6 +325,8 @@ export async function searchSuppliersWithDistances(params: {
     ) {
       continue;
     }
+    const roughMiles = estimateRoadDistanceMiles(jobLat, jobLng, pref.lat, pref.lng);
+    if (roughMiles > Math.max(radiusMiles * 1.5, 45)) continue;
     seenNames.add(pref.name.toLowerCase().trim());
     combined.push({ ...pref, isPreferred: true });
   }
@@ -340,41 +339,28 @@ export async function searchSuppliersWithDistances(params: {
     combined.push(item);
   }
 
-  // Compute fast road-factored distances for all, then enrich top 6 with real OSRM road routing
   const withRough = combined.map((yard) => {
     const distJob = estimateRoadDistanceMiles(jobLat, jobLng, yard.lat, yard.lng);
-    const distShop = estimateRoadDistanceMiles(shopLat, shopLng, yard.lat, yard.lng);
     return {
       ...yard,
       distanceFromJobMiles: distJob,
       driveTimeFromJobMins: estimateDriveMinutes(distJob),
-      distanceFromShopMiles: distShop,
-      driveTimeFromShopMins: estimateDriveMinutes(distShop),
-      shopToYardToJobMiles: Math.round((distShop + distJob) * 10) / 10,
-      shopToYardToJobMins: estimateDriveMinutes(distShop) + estimateDriveMinutes(distJob),
     };
   });
 
   withRough.sort((a, b) => {
-    if (a.isPreferred && !b.isPreferred && (a.distanceFromJobMiles ?? 999) < 40) return -1;
-    if (!a.isPreferred && b.isPreferred && (b.distanceFromJobMiles ?? 999) < 40) return 1;
+    if (a.isPreferred && !b.isPreferred && (a.distanceFromJobMiles ?? 999) < 30) return -1;
+    if (!a.isPreferred && b.isPreferred && (b.distanceFromJobMiles ?? 999) < 30) return 1;
     return (a.distanceFromJobMiles ?? 999) - (b.distanceFromJobMiles ?? 999);
   });
 
-  // Enrich top 5 closest yards with real OSRM road driving distances
-  const topN = withRough.slice(0, 5);
+  // Enrich top 6 closest yards with real OSRM road driving distances from the Job Site
+  const topN = withRough.slice(0, 6);
   await Promise.all(
     topN.map(async (yard) => {
-      const [toJob, toShop] = await Promise.all([
-        getRoadDistance(yard.lat, yard.lng, jobLat, jobLng),
-        getRoadDistance(shopLat, shopLng, yard.lat, yard.lng),
-      ]);
+      const toJob = await getRoadDistance(yard.lat, yard.lng, jobLat, jobLng);
       yard.distanceFromJobMiles = toJob.miles;
       yard.driveTimeFromJobMins = toJob.minutes;
-      yard.distanceFromShopMiles = toShop.miles;
-      yard.driveTimeFromShopMins = toShop.minutes;
-      yard.shopToYardToJobMiles = Math.round((toShop.miles + toJob.miles) * 10) / 10;
-      yard.shopToYardToJobMins = toShop.minutes + toJob.minutes;
     })
   );
 

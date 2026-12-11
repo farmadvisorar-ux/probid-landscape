@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { geocodeAddress, getRoadDistance } from "@/lib/suppliers";
-import { readDb } from "@/lib/db";
+import { geocodeAddress } from "@/lib/suppliers";
 
 export async function POST(req: NextRequest) {
   try {
-    const { address, fromLat, fromLng } = await req.json();
-    const db = readDb();
+    const { address } = await req.json();
     const geo = await geocodeAddress(String(address || ""));
     if (!geo) {
       return NextResponse.json(
@@ -14,15 +12,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const originLat = Number(fromLat ?? db.settings.shopLat);
-    const originLng = Number(fromLng ?? db.settings.shopLng);
-    const route = await getRoadDistance(originLat, originLng, geo.lat, geo.lng);
-
-    return NextResponse.json({
-      ...geo,
-      milesFromShop: route.miles,
-      minutesFromShop: route.minutes,
-    });
+    return NextResponse.json(geo);
   } catch (error) {
     return NextResponse.json(
       { error: error instanceof Error ? error.message : "Geocoding failed" },

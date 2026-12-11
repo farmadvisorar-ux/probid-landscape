@@ -3,11 +3,11 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  BookOpen,
   FileSpreadsheet,
   MapPin,
-  Settings,
-  Trees,
   PlusCircle,
+  Trees,
 } from "lucide-react";
 
 interface AppShellProps {
@@ -19,9 +19,9 @@ export function AppShell({ children, onNewBid }: AppShellProps) {
   const pathname = usePathname();
 
   const navItems = [
-    { href: "/", label: "Bid Pipeline", icon: FileSpreadsheet },
-    { href: "/suppliers", label: "Rock & Mulch Finder", icon: MapPin },
-    { href: "/settings", label: "Pricing Guide", icon: Settings },
+    { href: "/", label: "Contract Pipeline", icon: FileSpreadsheet },
+    { href: "/suppliers", label: "Rock & Mulch Yards", icon: MapPin },
+    { href: "/settings", label: "Set-Price Book", icon: BookOpen },
   ];
 
   return (
@@ -34,10 +34,10 @@ export function AppShell({ children, onNewBid }: AppShellProps) {
             </div>
             <div>
               <div className="font-bold text-base tracking-tight leading-none">
-                ProBid Landscape
+                Harrison Landscape Pro
               </div>
               <div className="text-[11px] text-brand-200/80 font-medium mt-0.5">
-                Commercial Quoting &amp; Pricing Guide
+                Set-Price Commercial Contracts · 100% Subcontracted
               </div>
             </div>
           </Link>
@@ -73,15 +73,15 @@ export function AppShell({ children, onNewBid }: AppShellProps) {
                 className="inline-flex items-center gap-1.5 bg-brand-500 hover:bg-brand-600 text-white text-sm font-semibold px-3.5 py-2 rounded-lg transition-colors shadow-sm"
               >
                 <PlusCircle className="w-4 h-4" />
-                <span>New Bid</span>
+                <span>New Contract</span>
               </button>
             ) : (
               <Link
-                href="/?new=1"
+                href="/"
                 className="inline-flex items-center gap-1.5 bg-brand-500 hover:bg-brand-600 text-white text-sm font-semibold px-3.5 py-2 rounded-lg transition-colors shadow-sm"
               >
                 <PlusCircle className="w-4 h-4" />
-                <span>New Bid</span>
+                <span>Pipeline</span>
               </Link>
             )}
           </div>

@@ -3,9 +3,9 @@ import "./globals.css";
 import "leaflet/dist/leaflet.css";
 
 export const metadata: Metadata = {
-  title: "ProBid Landscape — Commercial Quoting, Pricing Guide & Logistics",
+  title: "Harrison Landscape Pro — Commercial Contract Estimating & Set-Price Book",
   description:
-    "Standardized commercial landscaping estimating, live rock & mulch yard finder, full expense & fuel calculator, and one-page executive Boss Review reports.",
+    "Across-the-board set-price commercial landscaping contract estimating, 100% subcontracted execution, live rock & mulch yard finder, and 1-page Boss Review reports.",
 };
 
 export default function RootLayout({
