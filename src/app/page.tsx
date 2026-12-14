@@ -14,17 +14,22 @@ import {
   DollarSign,
   FileCheck2,
   FileText,
-  Handshake,
   Hotel,
   MapPin,
   Plus,
+  Repeat,
   Search,
-  Sparkles,
   Trash2,
   Trees,
   TrendingUp,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import {
+  createBidEverywhere,
+  deleteBidEverywhere,
+  loadAllData,
+  saveBidEverywhere,
+} from "@/lib/clientStore";
 import { calculateBidFinancials, formatCurrencyWhole } from "@/lib/pricing";
 import {
   Bid,
@@ -34,6 +39,16 @@ import {
   ContractType,
   PropertyType,
 } from "@/types";
+
+const STATUS_OPTIONS: BidStatus[] = [
+  "Draft",
+  "Pending Boss Review",
+  "Approved",
+  "Revision Requested",
+  "Sent to Client",
+  "Won",
+  "Lost",
+];
 
 const STATUS_STYLES: Record<BidStatus, string> = {
   Draft: "bg-slate-100 text-slate-700 border-slate-200",
@@ -57,20 +72,12 @@ function DashboardContent() {
   const [statusFilter, setStatusFilter] = useState<string>("All");
   const [creating, setCreating] = useState(false);
 
-  async function loadData() {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/bids", { cache: "no-store" });
-      const data = await res.json();
-      setBids(data.bids || []);
-      setSettings(data.settings || null);
-    } finally {
-      setLoading(false);
-    }
-  }
-
   useEffect(() => {
-    loadData();
+    loadAllData().then((db) => {
+      setBids(db.bids);
+      setSettings(db.settings);
+      setLoading(false);
+    });
   }, []);
 
   function buildKitItems(
@@ -152,7 +159,6 @@ function DashboardContent() {
       ].filter(Boolean) as BidScopeItem[];
     }
 
-    // HOA
     return [
       makeLine(
         "pb-mow-1k",
@@ -180,21 +186,14 @@ function DashboardContent() {
   ) {
     setCreating(true);
     try {
-      const res = await fetch("/api/bids", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title,
-          propertyType,
-          contractType,
-          contractMonths,
-          scopeItems: buildKitItems(preset, settings),
-        }),
+      const created = await createBidEverywhere({
+        title,
+        propertyType,
+        contractType,
+        contractMonths,
+        scopeItems: buildKitItems(preset, settings),
       });
-      const data = await res.json();
-      if (data.bid?.id) {
-        router.push(`/bids/${data.bid.id}`);
-      }
+      router.push(`/bids/${created.id}`);
     } finally {
       setCreating(false);
     }
@@ -202,7 +201,7 @@ function DashboardContent() {
 
   useEffect(() => {
     if (searchParams.get("create") === "1" && !creating && !loading) {
-      handleStartKit("blank", "New Commercial Contract Estimate", "Car Wash");
+      handleStartKit("blank", "New Commercial Estimate", "Car Wash");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, loading]);
@@ -210,7 +209,7 @@ function DashboardContent() {
   async function handleDuplicate(bid: Bid) {
     setCreating(true);
     try {
-      const clone: Partial<Bid> = {
+      const created = await createBidEverywhere({
         ...bid,
         id: undefined,
         bidNumber: undefined,
@@ -218,22 +217,21 @@ function DashboardContent() {
         status: "Draft",
         bossNotes: undefined,
         bossReviewedAt: undefined,
-      };
-      const res = await fetch("/api/bids", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(clone),
       });
-      const data = await res.json();
-      if (data.bid?.id) router.push(`/bids/${data.bid.id}`);
+      router.push(`/bids/${created.id}`);
     } finally {
       setCreating(false);
     }
   }
 
+  async function handleStatusChange(bid: Bid, nextStatus: BidStatus) {
+    const saved = await saveBidEverywhere({ ...bid, status: nextStatus });
+    setBids((prev) => prev.map((b) => (b.id === bid.id ? saved : b)));
+  }
+
   async function handleDelete(id: string) {
     if (!confirm("Delete this estimate permanently?")) return;
-    await fetch(`/api/bids/${id}`, { method: "DELETE" });
+    await deleteBidEverywhere(id);
     setBids((prev) => prev.filter((b) => b.id !== id));
   }
 
@@ -262,41 +260,42 @@ function DashboardContent() {
   }, [enrichedBids, search, statusFilter]);
 
   const kpis = useMemo(() => {
-    const totalPipeline = enrichedBids.reduce(
+    const active = enrichedBids.filter((x) => x.bid.status !== "Lost");
+    const totalPipeline = active.reduce(
       (s, x) => s + x.fin.finalContractPrice,
       0
     );
-    const totalSubPayout = enrichedBids.reduce(
-      (s, x) => s + x.fin.subcontractorFinalCost,
+    const monthlyRecurring = active.reduce(
+      (s, x) => s + (x.bid.contractMonths > 1 ? x.fin.monthlyBilling : 0),
       0
     );
     const pendingBoss = enrichedBids.filter(
       (x) => x.bid.status === "Pending Boss Review"
     ).length;
     const avgMargin =
-      enrichedBids.length > 0
-        ? enrichedBids.reduce((s, x) => s + x.fin.grossMarginPercent, 0) /
-          enrichedBids.length
+      active.length > 0
+        ? active.reduce((s, x) => s + x.fin.grossMarginPercent, 0) /
+          active.length
         : 0;
-    return { totalPipeline, totalSubPayout, pendingBoss, avgMargin };
+    return { totalPipeline, monthlyRecurring, pendingBoss, avgMargin };
   }, [enrichedBids]);
 
   return (
     <AppShell
       onNewBid={() =>
-        handleStartKit("blank", "New Commercial Contract Estimate", "Car Wash")
+        handleStartKit("blank", "New Commercial Estimate", "Car Wash")
       }
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-        {/* Top Welcome & Quick Tool Links */}
+        {/* Clean Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-slate-900">
-              Harrison Landscape Pro — Estimating Hub
+              Harrison Landscape Pro
             </h1>
             <p className="text-sm text-slate-600 mt-0.5">
-              Start a Car Wash, Hotel, HOA, or Blank estimate in one click using
-              your across-the-board Set-Price Book.
+              Pick a commercial template below to quote a property in under 2
+              minutes, then send the 1-Page Report to the boss.
             </p>
           </div>
 
@@ -313,173 +312,174 @@ function DashboardContent() {
               className="inline-flex items-center gap-1.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 text-xs sm:text-sm font-semibold px-3.5 py-2 rounded-lg shadow-sm"
             >
               <MapPin className="w-4 h-4 text-emerald-600" />
-              Supply Yards
+              Rock &amp; Mulch Yards
             </Link>
           </div>
         </div>
 
-        {/* 4 Main 1-Click Commercial Estimate Templates: Car Wash, Hotels, HOAs, Blank */}
-        <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600">
-            <Sparkles className="w-4 h-4 text-emerald-600" />
-            1-Click New Estimate (Pre-Loaded w/ Set Prices)
-          </div>
+        {/* 4 Main 1-Click Templates: Car Wash, Hotels, HOAs, Blank */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <button
+            onClick={() =>
+              handleStartKit(
+                "carwash",
+                "Car Wash Annual Grounds Contract",
+                "Car Wash"
+              )
+            }
+            disabled={creating}
+            className="bg-white text-left p-4 rounded-xl border border-slate-200 hover:border-emerald-600 hover:shadow-md transition-all group"
+          >
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-2 font-bold text-base text-slate-900 group-hover:text-emerald-700">
+                <Car className="w-5 h-5 text-emerald-600" />
+                New Car Wash
+              </span>
+              <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center group-hover:bg-emerald-600 group-hover:text-white transition-colors">
+                <Plus className="w-4 h-4" />
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-2 leading-relaxed">
+              Drive-lane islands, vacuum bays, sightline hedges &amp; irrigation
+            </p>
+          </button>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <button
-              onClick={() =>
-                handleStartKit(
-                  "carwash",
-                  "Car Wash Annual Grounds Contract",
-                  "Car Wash"
-                )
-              }
-              disabled={creating}
-              className="text-left p-4 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 transition-all group"
-            >
-              <div className="font-bold text-sm text-slate-900 group-hover:text-emerald-800 flex items-center justify-between">
-                <span className="flex items-center gap-2">
-                  <Car className="w-4 h-4 text-emerald-600" />
-                  Car Wash
-                </span>
-                <Plus className="w-4 h-4 text-emerald-600" />
-              </div>
-              <div className="text-xs text-slate-500 mt-1.5">
-                Drive-lane &amp; vacuum-bay islands, street-frontage beds,
-                sightline hedges &amp; irrigation
-              </div>
-            </button>
+          <button
+            onClick={() =>
+              handleStartKit(
+                "hotel",
+                "Hotel Annual Grounds Contract",
+                "Hotel / Hospitality"
+              )
+            }
+            disabled={creating}
+            className="bg-white text-left p-4 rounded-xl border border-slate-200 hover:border-emerald-600 hover:shadow-md transition-all group"
+          >
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-2 font-bold text-base text-slate-900 group-hover:text-emerald-700">
+                <Hotel className="w-5 h-5 text-emerald-600" />
+                New Hotel
+              </span>
+              <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center group-hover:bg-emerald-600 group-hover:text-white transition-colors">
+                <Plus className="w-4 h-4" />
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-2 leading-relaxed">
+              Entryway, pool courtyard, seasonal flowers, pruning &amp;
+              irrigation
+            </p>
+          </button>
 
-            <button
-              onClick={() =>
-                handleStartKit(
-                  "hotel",
-                  "Hotel Annual Grounds & Entryway Contract",
-                  "Hotel / Hospitality"
-                )
-              }
-              disabled={creating}
-              className="text-left p-4 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 transition-all group"
-            >
-              <div className="font-bold text-sm text-slate-900 group-hover:text-emerald-800 flex items-center justify-between">
-                <span className="flex items-center gap-2">
-                  <Hotel className="w-4 h-4 text-emerald-600" />
-                  Hotels
-                </span>
-                <Plus className="w-4 h-4 text-emerald-600" />
-              </div>
-              <div className="text-xs text-slate-500 mt-1.5">
-                Porte-cochère &amp; pool grounds, guest walkways, seasonal color
-                &amp; monthly irrigation
-              </div>
-            </button>
+          <button
+            onClick={() =>
+              handleStartKit(
+                "hoa",
+                "HOA Annual Grounds Contract",
+                "HOA / Multifamily"
+              )
+            }
+            disabled={creating}
+            className="bg-white text-left p-4 rounded-xl border border-slate-200 hover:border-emerald-600 hover:shadow-md transition-all group"
+          >
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-2 font-bold text-base text-slate-900 group-hover:text-emerald-700">
+                <Trees className="w-5 h-5 text-emerald-600" />
+                New HOA
+              </span>
+              <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center group-hover:bg-emerald-600 group-hover:text-white transition-colors">
+                <Plus className="w-4 h-4" />
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-2 leading-relaxed">
+              Common-area turf, monument beds, quarterly pruning &amp;
+              irrigation
+            </p>
+          </button>
 
-            <button
-              onClick={() =>
-                handleStartKit(
-                  "hoa",
-                  "HOA Annual Grounds Maintenance",
-                  "HOA / Multifamily"
-                )
-              }
-              disabled={creating}
-              className="text-left p-4 rounded-xl border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 transition-all group"
-            >
-              <div className="font-bold text-sm text-slate-900 group-hover:text-emerald-800 flex items-center justify-between">
-                <span className="flex items-center gap-2">
-                  <Trees className="w-4 h-4 text-emerald-600" />
-                  HOAs
-                </span>
-                <Plus className="w-4 h-4 text-emerald-600" />
-              </div>
-              <div className="text-xs text-slate-500 mt-1.5">
-                Common-area &amp; monument turf, bed weeding, quarterly shrub
-                pruning &amp; irrigation checks
-              </div>
-            </button>
-
-            <button
-              onClick={() =>
-                handleStartKit(
-                  "blank",
-                  "Custom Commercial Estimate",
-                  "Car Wash",
-                  "Annual Commercial Maintenance",
-                  12
-                )
-              }
-              disabled={creating}
-              className="text-left p-4 rounded-xl border border-dashed border-slate-300 hover:border-slate-500 hover:bg-slate-50 transition-all group"
-            >
-              <div className="font-bold text-sm text-slate-900 flex items-center justify-between">
-                <span>Blank Estimate</span>
-                <Plus className="w-4 h-4 text-slate-600" />
-              </div>
-              <div className="text-xs text-slate-500 mt-1.5">
-                Start with an empty worksheet and pick services from your
-                Set-Price Book
-              </div>
-            </button>
-          </div>
+          <button
+            onClick={() =>
+              handleStartKit(
+                "blank",
+                "Custom Commercial Estimate",
+                "Car Wash",
+                "Annual Commercial Maintenance",
+                12
+              )
+            }
+            disabled={creating}
+            className="bg-white text-left p-4 rounded-xl border-2 border-dashed border-slate-300 hover:border-slate-600 hover:shadow-md transition-all group"
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-base text-slate-900">
+                Blank Estimate
+              </span>
+              <span className="w-7 h-7 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center group-hover:bg-slate-900 group-hover:text-white transition-colors">
+                <Plus className="w-4 h-4" />
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-2 leading-relaxed">
+              Start empty and add any services or custom items you need
+            </p>
+          </button>
         </div>
 
-        {/* KPI Cards */}
+        {/* 4 Clean Executive KPIs */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-            <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase tracking-wider">
-              <span>Pipeline Value</span>
+            <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
+              <span>Total Bid Pipeline</span>
               <DollarSign className="w-4 h-4 text-emerald-600" />
             </div>
             <div className="text-2xl font-bold text-slate-900 mt-1.5 tabular-nums">
               {formatCurrencyWhole(kpis.totalPipeline)}
             </div>
             <div className="text-xs text-slate-500 mt-0.5">
-              {enrichedBids.length} active estimates
+              {enrichedBids.length} saved estimates
             </div>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-            <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase tracking-wider">
-              <span>Subcontractor Budget</span>
-              <Handshake className="w-4 h-4 text-sky-600" />
+            <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
+              <span>Monthly Billing</span>
+              <Repeat className="w-4 h-4 text-sky-600" />
             </div>
             <div className="text-2xl font-bold text-slate-900 mt-1.5 tabular-nums">
-              {formatCurrencyWhole(kpis.totalSubPayout)}
+              {formatCurrencyWhole(kpis.monthlyRecurring)}/mo
             </div>
             <div className="text-xs text-slate-500 mt-0.5">
-              100% contracted field labor
+              Recurring contract billing
             </div>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-            <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase tracking-wider">
-              <span>Pending Boss Review</span>
+            <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
+              <span>Waiting on Boss</span>
               <Clock className="w-4 h-4 text-amber-600" />
             </div>
             <div className="text-2xl font-bold text-amber-700 mt-1.5 tabular-nums">
               {kpis.pendingBoss}
             </div>
             <div className="text-xs text-slate-500 mt-0.5">
-              Awaiting 1-page sign-off
+              Ready for 1-page review
             </div>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-            <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase tracking-wider">
-              <span>Avg. Gross Margin</span>
+            <div className="flex items-center justify-between text-slate-500 text-xs font-semibold uppercase">
+              <span>Average Margin</span>
               <TrendingUp className="w-4 h-4 text-emerald-600" />
             </div>
             <div className="text-2xl font-bold text-emerald-700 mt-1.5 tabular-nums">
               {kpis.avgMargin.toFixed(1)}%
             </div>
             <div className="text-xs text-slate-500 mt-0.5">
-              Target {settings?.targetGrossMarginPercent ?? 35}% · Floor{" "}
+              Target {settings?.targetGrossMarginPercent ?? 35}% · Min{" "}
               {settings?.minGrossMarginPercent ?? 28}%
             </div>
           </div>
         </div>
 
-        {/* Search & Status Filters */}
+        {/* Filter Bar */}
         <div className="bg-white rounded-xl border border-slate-200 p-3 flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between shadow-sm">
           <div className="relative flex-1 max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -487,7 +487,7 @@ function DashboardContent() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search Car Wash, Hotel, HOA, client, or subcontractor..."
+              placeholder="Search property, client, Car Wash, Hotel, HOA..."
               className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
           </div>
@@ -516,7 +516,7 @@ function DashboardContent() {
           </div>
         </div>
 
-        {/* Estimates List */}
+        {/* Estimates Table */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
           {loading ? (
             <div className="p-10 text-center text-slate-500 text-sm">
@@ -524,8 +524,8 @@ function DashboardContent() {
             </div>
           ) : filtered.length === 0 ? (
             <div className="p-10 text-center text-slate-500 text-sm">
-              No estimates found. Click <strong>Car Wash</strong>,{" "}
-              <strong>Hotels</strong>, <strong>HOAs</strong>, or{" "}
+              No estimates match. Click <strong>New Car Wash</strong>,{" "}
+              <strong>New Hotel</strong>, <strong>New HOA</strong>, or{" "}
               <strong>Blank Estimate</strong> above to start.
             </div>
           ) : (
@@ -533,13 +533,13 @@ function DashboardContent() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    <th className="py-3 px-4">Property / Contract</th>
+                    <th className="py-3 px-4">Property / Estimate</th>
                     <th className="py-3 px-4">Subcontractor</th>
-                    <th className="py-3 px-4 text-right">Contract Price</th>
-                    <th className="py-3 px-4 text-right">Direct Cost</th>
+                    <th className="py-3 px-4 text-right">Client Price</th>
+                    <th className="py-3 px-4 text-right">Net Profit</th>
                     <th className="py-3 px-4 text-right">Margin</th>
                     <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Open</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-sm">
@@ -551,9 +551,9 @@ function DashboardContent() {
                       <td className="py-3.5 px-4">
                         <Link
                           href={`/bids/${bid.id}`}
-                          className="font-semibold text-slate-900 hover:text-emerald-700 block"
+                          className="font-bold text-slate-900 hover:text-emerald-700 block"
                         >
-                          {bid.title}
+                          {bid.propertyName || bid.title}
                         </Link>
                         <div className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
                           <span className="font-mono text-[11px] bg-slate-100 px-1.5 py-0.5 rounded text-slate-700">
@@ -561,20 +561,18 @@ function DashboardContent() {
                           </span>
                           <Building2 className="w-3.5 h-3.5 text-slate-400" />
                           <span>
-                            {bid.propertyName ||
-                              bid.clientName ||
-                              bid.propertyType}{" "}
-                            ({bid.propertyType})
+                            {bid.propertyType}
+                            {bid.clientName ? ` · ${bid.clientName}` : ""}
                           </span>
                         </div>
                       </td>
 
                       <td className="py-3.5 px-4">
                         <div className="font-medium text-slate-800 text-xs">
-                          {bid.subcontractor.companyName || "TBD"}
+                          {bid.subcontractor.companyName || "Not assigned yet"}
                         </div>
-                        <div className="text-xs text-slate-500 mt-0.5">
-                          Sub: {formatCurrencyWhole(fin.subcontractorFinalCost)}
+                        <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                          Sub pay: {formatCurrencyWhole(fin.subcontractorFinalCost)}
                         </div>
                       </td>
 
@@ -583,14 +581,14 @@ function DashboardContent() {
                           {formatCurrencyWhole(fin.finalContractPrice)}
                         </div>
                         {bid.contractMonths > 1 && (
-                          <div className="text-[11px] text-slate-500">
+                          <div className="text-[11px] font-semibold text-emerald-700">
                             {formatCurrencyWhole(fin.monthlyBilling)}/mo
                           </div>
                         )}
                       </td>
 
-                      <td className="py-3.5 px-4 text-right tabular-nums text-slate-700">
-                        {formatCurrencyWhole(fin.totalDirectCost)}
+                      <td className="py-3.5 px-4 text-right tabular-nums font-semibold text-slate-800">
+                        {formatCurrencyWhole(fin.netProfit)}
                       </td>
 
                       <td className="py-3.5 px-4 text-right tabular-nums">
@@ -613,13 +611,28 @@ function DashboardContent() {
                       </td>
 
                       <td className="py-3.5 px-4">
-                        <span
-                          className={`inline-flex px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                        <select
+                          value={bid.status}
+                          onChange={(e) =>
+                            handleStatusChange(
+                              bid,
+                              e.target.value as BidStatus
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-full text-xs font-semibold border cursor-pointer focus:outline-none ${
                             STATUS_STYLES[bid.status]
                           }`}
                         >
-                          {bid.status}
-                        </span>
+                          {STATUS_OPTIONS.map((st) => (
+                            <option
+                              key={st}
+                              value={st}
+                              className="bg-white text-slate-900"
+                            >
+                              {st}
+                            </option>
+                          ))}
+                        </select>
                       </td>
 
                       <td className="py-3.5 px-4 text-right">
@@ -628,7 +641,7 @@ function DashboardContent() {
                             href={`/bids/${bid.id}`}
                             className="px-3 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
                           >
-                            Worksheet
+                            Edit
                           </Link>
                           <Link
                             href={`/bids/${bid.id}/boss-report`}
@@ -646,14 +659,14 @@ function DashboardContent() {
                           </Link>
                           <button
                             onClick={() => handleDuplicate(bid)}
-                            title="Duplicate"
+                            title="Duplicate Estimate"
                             className="p-1.5 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700"
                           >
                             <Copy className="w-3.5 h-3.5" />
                           </button>
                           <button
                             onClick={() => handleDelete(bid.id)}
-                            title="Delete"
+                            title="Delete Estimate"
                             className="p-1.5 rounded-md hover:bg-rose-50 text-slate-400 hover:text-rose-600"
                           >
                             <Trash2 className="w-3.5 h-3.5" />

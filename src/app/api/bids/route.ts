@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
     const db = readDb();
     const now = new Date().toISOString();
     const nextNum = 201 + db.bids.length;
-    const id = `bid-${Date.now()}`;
+    const id = body.id || `bid-${Date.now()}`;
 
     const newBid: Bid = {
       id,

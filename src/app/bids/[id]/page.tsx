@@ -6,8 +6,7 @@ import {
   AlertTriangle,
   Calculator,
   CheckCircle2,
-  ChevronDown,
-  ChevronUp,
+  Copy,
   FileCheck2,
   FileText,
   Handshake,
@@ -17,12 +16,17 @@ import {
   Plus,
   Send,
   ShieldCheck,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { SmartNumberInput } from "@/components/SmartNumberInput";
 import { SupplierFinderPanel } from "@/components/SupplierFinderPanel";
+import {
+  encodeShareSnapshot,
+  loadSingleBid,
+  saveBidEverywhere,
+} from "@/lib/clientStore";
 import {
   calculateBidFinancials,
   formatCurrency,
@@ -46,56 +50,41 @@ export default function BidBuilderPage({
   const { id } = use(params);
   const [bid, setBid] = useState<Bid | null>(null);
   const [settings, setSettings] = useState<CompanySettings | null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">(
     "idle"
   );
   const [geocoding, setGeocoding] = useState(false);
+  const [geoMessage, setGeoMessage] = useState("");
   const [showYardModal, setShowYardModal] = useState(false);
-  const [showQuickTakeoff, setShowQuickTakeoff] = useState(false);
-
-  // Quick Property Takeoff inputs (Attentive / LMN style instant contract builder)
-  const [takeoffTurf1k, setTakeoffTurf1k] = useState(100);
-  const [takeoffBeds1k, setTakeoffBeds1k] = useState(15);
-  const [takeoffShrubs, setTakeoffShrubs] = useState(120);
-  const [takeoffZones, setTakeoffZones] = useState(12);
+  const [copiedBossText, setCopiedBossText] = useState(false);
 
   const loadedRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
-    fetch(`/api/bids/${id}`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.bid) {
-          setBid(d.bid);
-          if ((d.bid.scopeItems || []).length === 0) {
-            setShowQuickTakeoff(true);
-          }
-        }
-        if (d.settings) setSettings(d.settings);
-        setTimeout(() => {
-          loadedRef.current = true;
-        }, 150);
-      });
+    loadSingleBid(id).then(({ bid: loadedBid, settings: loadedSettings }) => {
+      setSettings(loadedSettings);
+      if (!loadedBid) {
+        setNotFound(true);
+        return;
+      }
+      setBid(loadedBid);
+      setTimeout(() => {
+        loadedRef.current = true;
+      }, 150);
+    });
   }, [id]);
 
-  // Auto-save whenever user edits any field on the worksheet
+  // Smooth auto-save to both localStorage and Server API
   useEffect(() => {
     if (!loadedRef.current || !bid) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     setSaveState("saving");
     saveTimerRef.current = setTimeout(async () => {
-      try {
-        await fetch(`/api/bids/${bid.id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(bid),
-        });
-        setSaveState("saved");
-      } catch {
-        setSaveState("idle");
-      }
-    }, 650);
+      await saveBidEverywhere(bid);
+      setSaveState("saved");
+    }, 450);
     return () => {
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     };
@@ -109,19 +98,16 @@ export default function BidBuilderPage({
   async function saveImmediate(override?: Partial<Bid>) {
     if (!bid) return;
     const payload = override ? { ...bid, ...override } : bid;
-    if (override) setBid(payload);
+    setBid(payload);
     setSaveState("saving");
-    await fetch(`/api/bids/${bid.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
+    await saveBidEverywhere(payload);
     setSaveState("saved");
   }
 
   async function handleGeocodeJob() {
     if (!bid || !bid.jobAddress.trim()) return;
     setGeocoding(true);
+    setGeoMessage("");
     try {
       const res = await fetch("/api/geocode", {
         method: "POST",
@@ -138,13 +124,16 @@ export default function BidBuilderPage({
             jobLng: geo.lng,
           },
         });
+        setGeoMessage("Address pinned — ready to find closest supply yards.");
+      } else {
+        setGeoMessage("Add city & state to locate address.");
       }
     } finally {
       setGeocoding(false);
     }
   }
 
-  function addServiceChip(pb: PriceBookItem) {
+  function addServiceFromBook(pb: PriceBookItem) {
     if (!bid) return;
     const newItem: BidScopeItem = {
       id: `sc-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -165,37 +154,21 @@ export default function BidBuilderPage({
     setBid({ ...bid, scopeItems: [...bid.scopeItems, newItem] });
   }
 
-  function applyQuickTakeoff() {
-    if (!bid || !settings) return;
-    const byId = (pid: string) => settings.priceBook.find((p) => p.id === pid);
-    const lines: BidScopeItem[] = [];
-
-    const pushLine = (pid: string, qty: number) => {
-      if (qty <= 0) return;
-      const pb = byId(pid);
-      if (!pb) return;
-      lines.push({
-        id: `sc-${pid}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        priceBookId: pb.id,
-        name: pb.name,
-        category: pb.category,
-        quantity: qty,
-        unit: pb.unit,
-        visitsPerYear: pb.defaultVisitsPerYear,
-        standardClientRate: pb.setClientRate,
-        targetSubRate: pb.targetSubRate,
-        directMaterialCostPerUnit: pb.defaultMaterialCostPerUnit,
-        bulkMaterialType: pb.isBulkMaterial || null,
-      });
+  function addCustomItem() {
+    if (!bid) return;
+    const newItem: BidScopeItem = {
+      id: `sc-custom-${Date.now()}`,
+      name: "Custom Commercial Service",
+      category: "Custom",
+      quantity: 1,
+      unit: "Job",
+      visitsPerYear: 1,
+      standardClientRate: 450,
+      targetSubRate: 280,
+      directMaterialCostPerUnit: 0,
+      bulkMaterialType: null,
     };
-
-    pushLine("pb-mow-1k", takeoffTurf1k);
-    pushLine("pb-bed-detail", takeoffBeds1k);
-    pushLine("pb-shrub-prune", takeoffShrubs);
-    pushLine("pb-irrigation-zone", takeoffZones);
-
-    setBid({ ...bid, scopeItems: [...bid.scopeItems, ...lines] });
-    setShowQuickTakeoff(false);
+    setBid({ ...bid, scopeItems: [...bid.scopeItems, newItem] });
   }
 
   function handleSelectSupplier(yard: SupplierYard) {
@@ -226,25 +199,80 @@ export default function BidBuilderPage({
     setShowYardModal(false);
   }
 
-  if (!bid || !settings || !fin) {
+  function getBossShareUrl(): string {
+    if (typeof window === "undefined" || !bid || !settings) return "";
+    const token = encodeShareSnapshot({ bid, settings });
+    return `${window.location.origin}/bids/${bid.id}/boss-report${
+      token ? `?d=${token}` : ""
+    }`;
+  }
+
+  function handleCopyTextForBoss() {
+    if (!bid || !fin) return;
+    const url = getBossShareUrl();
+    const summary = [
+      `HARRISON LANDSCAPE PRO — BID FOR REVIEW`,
+      `Property: ${bid.propertyName || bid.title} (${bid.propertyType})`,
+      `Address: ${bid.jobAddress}`,
+      `Client Price: ${formatCurrencyWhole(fin.finalContractPrice)}${
+        bid.contractMonths > 1
+          ? ` (${formatCurrencyWhole(fin.monthlyBilling)}/mo)`
+          : ""
+      }`,
+      `Sub + All Costs: ${formatCurrencyWhole(fin.totalAllInCost)} | Net Profit: ${formatCurrencyWhole(
+        fin.netProfit
+      )} (${fin.grossMarginPercent.toFixed(1)}% GM)`,
+      `1-Page Boss Report: ${url}`,
+    ].join("\n");
+    navigator.clipboard.writeText(summary);
+    setCopiedBossText(true);
+    setTimeout(() => setCopiedBossText(false), 2500);
+  }
+
+  if (notFound) {
     return (
       <AppShell>
-        <div className="max-w-7xl mx-auto p-8 text-slate-500 text-sm">
-          Loading contract worksheet...
+        <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
+          <h1 className="text-xl font-bold text-slate-900">
+            Estimate Not Found
+          </h1>
+          <p className="text-sm text-slate-600">
+            This estimate may have been deleted or created on another device.
+          </p>
+          <Link
+            href="/"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold"
+          >
+            <Home className="w-4 h-4" />
+            Return to Home
+          </Link>
         </div>
       </AppShell>
     );
   }
 
+  if (!bid || !settings || !fin) {
+    return (
+      <AppShell>
+        <div className="max-w-7xl mx-auto p-8 text-slate-500 text-sm">
+          Opening estimate...
+        </div>
+      </AppShell>
+    );
+  }
+
+  const bossReportHref = `/bids/${bid.id}/boss-report`;
+  const proposalHref = `/bids/${bid.id}/proposal`;
+
   return (
     <AppShell>
-      {/* Clean Worksheet Sub-Header with Unmistakable Home Button */}
+      {/* Top Action Bar */}
       <div className="bg-white border-b border-slate-200 sticky top-[57px] z-30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2.5">
             <Link
               href="/"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
             >
               <Home className="w-3.5 h-3.5 text-emerald-700" />
               Home
@@ -252,16 +280,12 @@ export default function BidBuilderPage({
             <span className="font-mono text-xs bg-slate-100 px-2 py-0.5 rounded font-semibold text-slate-600">
               {bid.bidNumber}
             </span>
-            <span className="text-xs text-slate-500 hidden sm:inline">
-              {saveState === "saving"
-                ? "Auto-saving..."
-                : saveState === "saved"
-                ? "All changes saved"
-                : "Ready"}
+            <span className="text-xs text-slate-500">
+              {saveState === "saving" ? "Saving..." : "Saved"}
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Link
               href="/calculators"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
@@ -270,14 +294,14 @@ export default function BidBuilderPage({
               Calculators
             </Link>
             <Link
-              href={`/bids/${bid.id}/proposal`}
+              href={proposalHref}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-800 text-xs font-semibold"
             >
               <FileText className="w-3.5 h-3.5" />
               Client Proposal
             </Link>
             <Link
-              href={`/bids/${bid.id}/boss-report`}
+              href={bossReportHref}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm"
             >
               <FileCheck2 className="w-3.5 h-3.5" />
@@ -287,105 +311,33 @@ export default function BidBuilderPage({
         </div>
       </div>
 
-      {/* Unified 2-Column Worksheet + Sticky Margin Analysis Sidebar (LMN / Aspire Layout) */}
+      {/* Main 2-Column Layout */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT 8 COLUMNS: SINGLE-SCREEN WORKSHEET */}
+        {/* LEFT 8 COLS: SIMPLE 3-STEP ESTIMATE WORKSHEET */}
         <div className="lg:col-span-8 space-y-5">
-          {/* 1. Property & Contract Header Card */}
+          {/* STEP 1: PROPERTY & CONTRACT INFO */}
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 text-sm">
-              <div className="sm:col-span-7">
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                  Contract / Estimate Title
-                </label>
-                <input
-                  value={bid.title}
-                  onChange={(e) => setBid({ ...bid, title: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold text-slate-900"
-                />
-              </div>
-              <div className="sm:col-span-3">
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                  Contract Type
-                </label>
-                <select
-                  value={bid.contractType}
-                  onChange={(e) => {
-                    const ct = e.target.value as ContractType;
-                    setBid({
-                      ...bid,
-                      contractType: ct,
-                      contractMonths:
-                        ct === "Commercial Enhancement / Install"
-                          ? 1
-                          : ct === "Multi-Year Commercial Contract"
-                          ? 24
-                          : 12,
-                    });
-                  }}
-                  className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-xs font-medium"
-                >
-                  <option value="Annual Commercial Maintenance">
-                    Annual Maintenance (12m)
-                  </option>
-                  <option value="Multi-Year Commercial Contract">
-                    Multi-Year Contract (24m)
-                  </option>
-                  <option value="Commercial Enhancement / Install">
-                    Enhancement / Install
-                  </option>
-                  <option value="Seasonal Cleanup / Snow">
-                    Seasonal / Snow
-                  </option>
-                </select>
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                  Months
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={60}
-                  value={bid.contractMonths}
-                  onChange={(e) =>
-                    setBid({
-                      ...bid,
-                      contractMonths: Math.max(1, parseInt(e.target.value) || 1),
-                    })
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
-                />
-              </div>
+            <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+              Step 1 · Property &amp; Contract Info
+            </div>
 
-              <div className="sm:col-span-4">
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                  Client / Mgmt Company
-                </label>
-                <input
-                  value={bid.clientName}
-                  placeholder="e.g., CBRE / HOA Board"
-                  onChange={(e) =>
-                    setBid({ ...bid, clientName: e.target.value })
-                  }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div className="sm:col-span-4">
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 text-sm">
+              <div className="sm:col-span-5">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Property Name
                 </label>
                 <input
                   value={bid.propertyName}
-                  placeholder="e.g., Parkway Office Plaza"
+                  placeholder="e.g., ShineTime Car Wash #4"
                   onChange={(e) =>
                     setBid({ ...bid, propertyName: e.target.value })
                   }
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-semibold"
                 />
               </div>
+
               <div className="sm:col-span-4">
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Property Type
                 </label>
                 <select
@@ -396,7 +348,7 @@ export default function BidBuilderPage({
                       propertyType: e.target.value as PropertyType,
                     })
                   }
-                  className="w-full px-2.5 py-2 border border-slate-300 rounded-lg text-xs font-medium"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
                 >
                   {[
                     "Car Wash",
@@ -415,13 +367,51 @@ export default function BidBuilderPage({
                 </select>
               </div>
 
-              <div className="sm:col-span-9">
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
+              <div className="sm:col-span-3">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Billing Schedule
+                </label>
+                <select
+                  value={
+                    bid.contractMonths === 1
+                      ? "1"
+                      : bid.contractMonths === 24
+                      ? "24"
+                      : bid.contractMonths === 36
+                      ? "36"
+                      : "12"
+                  }
+                  onChange={(e) => {
+                    const mos = Number(e.target.value);
+                    const ct: ContractType =
+                      mos === 1
+                        ? "Commercial Enhancement / Install"
+                        : mos >= 24
+                        ? "Multi-Year Commercial Contract"
+                        : "Annual Commercial Maintenance";
+                    setBid({
+                      ...bid,
+                      contractMonths: mos,
+                      contractType: ct,
+                    });
+                  }}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white"
+                >
+                  <option value="12">12 Months (Annual)</option>
+                  <option value="24">24 Months (2-Year)</option>
+                  <option value="36">36 Months (3-Year)</option>
+                  <option value="1">One-Time Project</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-8">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Property Street Address
                 </label>
                 <div className="flex gap-2">
                   <input
                     value={bid.jobAddress}
+                    placeholder="Street, City, State, Zip"
                     onChange={(e) =>
                       setBid({ ...bid, jobAddress: e.target.value })
                     }
@@ -431,16 +421,47 @@ export default function BidBuilderPage({
                     type="button"
                     onClick={handleGeocodeJob}
                     disabled={geocoding}
-                    className="px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold shrink-0 inline-flex items-center gap-1"
+                    className="px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold shrink-0 inline-flex items-center gap-1"
                   >
                     <MapPin className="w-3.5 h-3.5 text-emerald-700" />
-                    {geocoding ? "..." : "Locate"}
+                    {geocoding ? "Locating..." : "Pin Address"}
                   </button>
                 </div>
+                {geoMessage && (
+                  <div className="text-[11px] text-emerald-700 font-medium mt-1">
+                    {geoMessage}
+                  </div>
+                )}
               </div>
-              <div className="sm:col-span-3">
-                <label className="block text-[11px] font-bold uppercase text-slate-500 mb-1">
-                  Estimator
+
+              <div className="sm:col-span-4">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Client / Contact
+                </label>
+                <input
+                  value={bid.clientName}
+                  placeholder="Owner or Mgmt Co."
+                  onChange={(e) =>
+                    setBid({ ...bid, clientName: e.target.value })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              <div className="sm:col-span-8">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Estimate Title
+                </label>
+                <input
+                  value={bid.title}
+                  onChange={(e) => setBid({ ...bid, title: e.target.value })}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              <div className="sm:col-span-4">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Estimator Name
                 </label>
                 <input
                   value={bid.estimatorName}
@@ -453,113 +474,36 @@ export default function BidBuilderPage({
             </div>
           </div>
 
-          {/* 2. Scope of Services Worksheet (Clean White LMN/Aspire Grid — No Green Mulch Box!) */}
+          {/* STEP 2: SERVICES & SET-PRICE TABLE */}
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="font-bold text-base text-slate-900">
-                  Scope of Work Worksheet
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Click any Set-Price service below to add it, or use{" "}
-                  <strong>Quick Property Takeoff</strong> to fill all recurring
-                  measurements at once.
+                <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                  Step 2 · Services &amp; Pricing
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Click a service below to add it with your standard company
+                  rates, or click <strong>+ Custom Item</strong>.
                 </p>
               </div>
+
               <button
                 type="button"
-                onClick={() => setShowQuickTakeoff(!showQuickTakeoff)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold"
+                onClick={addCustomItem}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
               >
-                <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                Quick Property Takeoff
-                {showQuickTakeoff ? (
-                  <ChevronUp className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                )}
+                <Plus className="w-3.5 h-3.5" /> Custom Item
               </button>
             </div>
 
-            {/* Optional Collapsible Quick Takeoff (Attentive -> LMN style) */}
-            {showQuickTakeoff && (
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-                <div className="text-xs font-bold text-slate-700">
-                  Enter Property Measurements → Auto-Build Recurring Maintenance
-                  Lines
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 items-end text-xs">
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">
-                      Turf (1,000 sq ft)
-                    </label>
-                    <input
-                      type="number"
-                      value={takeoffTurf1k}
-                      onChange={(e) =>
-                        setTakeoffTurf1k(parseFloat(e.target.value) || 0)
-                      }
-                      className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">
-                      Beds (1,000 sq ft)
-                    </label>
-                    <input
-                      type="number"
-                      value={takeoffBeds1k}
-                      onChange={(e) =>
-                        setTakeoffBeds1k(parseFloat(e.target.value) || 0)
-                      }
-                      className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">
-                      Shrubs (Count)
-                    </label>
-                    <input
-                      type="number"
-                      value={takeoffShrubs}
-                      onChange={(e) =>
-                        setTakeoffShrubs(parseFloat(e.target.value) || 0)
-                      }
-                      className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-slate-600 mb-1">
-                      Irrig. Zones
-                    </label>
-                    <input
-                      type="number"
-                      value={takeoffZones}
-                      onChange={(e) =>
-                        setTakeoffZones(parseFloat(e.target.value) || 0)
-                      }
-                      className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded-lg tabular-nums"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={applyQuickTakeoff}
-                    className="w-full py-2 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold"
-                  >
-                    + Populate Lines
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* 1-Click Set-Price Service Chips */}
-            <div className="flex flex-wrap gap-1.5 pt-1">
+            {/* 1-Click Price Book Buttons */}
+            <div className="flex flex-wrap gap-1.5">
               {settings.priceBook.map((pb) => (
                 <button
                   key={pb.id}
                   type="button"
-                  onClick={() => addServiceChip(pb)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-xs font-medium text-slate-800 transition-colors"
+                  onClick={() => addServiceFromBook(pb)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-400 text-xs font-medium text-slate-800 transition-colors"
                 >
                   <Plus className="w-3 h-3 text-emerald-600" />
                   <span>{pb.name.split("(")[0].trim()}</span>
@@ -570,11 +514,9 @@ export default function BidBuilderPage({
               ))}
             </div>
 
-            {/* Line Items Table */}
             {bid.scopeItems.length === 0 ? (
               <div className="p-8 text-center border border-dashed border-slate-300 rounded-xl text-xs text-slate-500">
-                No services in this estimate yet — click any service chip above
-                or use <strong>Quick Property Takeoff</strong>.
+                Click any service button above to start building your quote.
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -584,10 +526,10 @@ export default function BidBuilderPage({
                       <th className="py-2 px-2.5">Service</th>
                       <th className="py-2 px-2">Qty</th>
                       <th className="py-2 px-2">Unit</th>
-                      <th className="py-2 px-2">Visits</th>
-                      <th className="py-2 px-2">Client $/U</th>
-                      <th className="py-2 px-2">Sub $/U</th>
-                      <th className="py-2 px-2 text-right">Total</th>
+                      <th className="py-2 px-2">Visits/Yr</th>
+                      <th className="py-2 px-2">Your Rate ($)</th>
+                      <th className="py-2 px-2">Sub Rate ($)</th>
+                      <th className="py-2 px-2 text-right">Client Price</th>
                       <th className="py-2 px-2 text-right">Margin</th>
                       <th className="py-2 px-1"></th>
                     </tr>
@@ -605,66 +547,68 @@ export default function BidBuilderPage({
                                 next[idx] = { ...item, name: e.target.value };
                                 setBid({ ...bid, scopeItems: next });
                               }}
-                              className="w-full min-w-[170px] px-2 py-1 border border-slate-200 rounded font-medium text-slate-900"
+                              className="w-full min-w-[175px] px-2 py-1.5 border border-slate-200 rounded font-medium text-slate-900"
                             />
                           </td>
                           <td className="py-2 px-2">
-                            <input
-                              type="number"
-                              step="0.5"
+                            <SmartNumberInput
+                              min={0}
                               value={item.quantity}
-                              onChange={(e) => {
+                              onChange={(val) => {
                                 const next = [...bid.scopeItems];
-                                next[idx] = {
-                                  ...item,
-                                  quantity: parseFloat(e.target.value) || 0,
-                                };
+                                next[idx] = { ...item, quantity: val };
                                 setBid({ ...bid, scopeItems: next });
                               }}
-                              className="w-16 px-2 py-1 border border-slate-200 rounded tabular-nums"
+                              className="w-16 px-2 py-1.5 border border-slate-200 rounded tabular-nums"
                             />
-                          </td>
-                          <td className="py-2 px-2 text-slate-500 whitespace-nowrap">
-                            {item.unit}
                           </td>
                           <td className="py-2 px-2">
                             <input
-                              type="number"
+                              value={item.unit}
+                              onChange={(e) => {
+                                const next = [...bid.scopeItems];
+                                next[idx] = { ...item, unit: e.target.value };
+                                setBid({ ...bid, scopeItems: next });
+                              }}
+                              className="w-20 px-1.5 py-1.5 border border-transparent hover:border-slate-200 rounded text-slate-600"
+                            />
+                          </td>
+                          <td className="py-2 px-2">
+                            <SmartNumberInput
                               min={1}
+                              step={1}
                               value={item.visitsPerYear}
-                              onChange={(e) => {
+                              onChange={(val) => {
                                 const next = [...bid.scopeItems];
                                 next[idx] = {
                                   ...item,
-                                  visitsPerYear: Math.max(
-                                    1,
-                                    parseInt(e.target.value) || 1
-                                  ),
+                                  visitsPerYear: Math.max(1, Math.round(val)),
                                 };
                                 setBid({ ...bid, scopeItems: next });
                               }}
-                              className="w-14 px-2 py-1 border border-slate-200 rounded tabular-nums"
+                              className="w-14 px-2 py-1.5 border border-slate-200 rounded tabular-nums"
                             />
                           </td>
                           <td className="py-2 px-2">
-                            <input
-                              type="number"
-                              step="0.25"
+                            <SmartNumberInput
+                              min={0}
                               value={
                                 item.overrideClientRate ??
                                 item.standardClientRate
                               }
-                              onChange={(e) => {
-                                const val = parseFloat(e.target.value) || 0;
+                              onChange={(val) => {
                                 const next = [...bid.scopeItems];
                                 next[idx] = {
                                   ...item,
                                   overrideClientRate:
-                                    val === item.standardClientRate ? null : val,
+                                    Math.abs(val - item.standardClientRate) <
+                                    0.001
+                                      ? null
+                                      : val,
                                 };
                                 setBid({ ...bid, scopeItems: next });
                               }}
-                              className={`w-16 px-2 py-1 border rounded font-bold tabular-nums ${
+                              className={`w-16 px-2 py-1.5 border rounded font-bold tabular-nums ${
                                 comp?.isClientRateDiscounted
                                   ? "border-amber-400 bg-amber-50 text-amber-900"
                                   : "border-slate-200 bg-slate-50"
@@ -672,21 +616,21 @@ export default function BidBuilderPage({
                             />
                           </td>
                           <td className="py-2 px-2">
-                            <input
-                              type="number"
-                              step="0.25"
+                            <SmartNumberInput
+                              min={0}
                               value={item.actualSubRate ?? item.targetSubRate}
-                              onChange={(e) => {
-                                const val = parseFloat(e.target.value) || 0;
+                              onChange={(val) => {
                                 const next = [...bid.scopeItems];
                                 next[idx] = {
                                   ...item,
                                   actualSubRate:
-                                    val === item.targetSubRate ? null : val,
+                                    Math.abs(val - item.targetSubRate) < 0.001
+                                      ? null
+                                      : val,
                                 };
                                 setBid({ ...bid, scopeItems: next });
                               }}
-                              className={`w-16 px-2 py-1 border rounded tabular-nums ${
+                              className={`w-16 px-2 py-1.5 border rounded tabular-nums ${
                                 comp?.isSubRateOverTarget
                                   ? "border-rose-300 bg-rose-50 font-semibold"
                                   : "border-slate-200"
@@ -733,40 +677,52 @@ export default function BidBuilderPage({
             )}
           </div>
 
-          {/* 3. Subcontractor, Supply Yard & Contract Expenses (All in One Clean Card) */}
+          {/* STEP 3: SUBCONTRACTOR, ROCK/MULCH YARD, GAS & EXTRA EXPENSES */}
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-bold text-base text-slate-900">
-                <Handshake className="w-4 h-4 text-emerald-600" />
-                Subcontractor, Supply Yard &amp; Job Expenses
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider text-emerald-700">
+                  Step 3 · Subcontractor, Rock/Mulch Yard &amp; Job Costs
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Account for subcontractor pay, nearest material supply yard,
+                  gas/travel, and extra fees.
+                </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowYardModal(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold"
               >
                 <MapPin className="w-3.5 h-3.5 text-emerald-700" />
                 {bid.logistics.selectedSupplier
-                  ? "Change Supply Yard"
-                  : "Find Nearest Supply Yard"}
+                  ? "Change Rock / Mulch Yard"
+                  : "Find Closest Rock / Mulch Yard"}
               </button>
             </div>
 
-            {/* Selected Supply Yard Pill (Only shown cleanly if selected) */}
+            {/* Selected Supply Yard Box */}
             {bid.logistics.selectedSupplier && (
-              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div>
-                  <span className="font-bold text-slate-900">
-                    Supply Yard: {bid.logistics.selectedSupplier.name}
-                  </span>{" "}
-                  <span className="text-slate-500">
-                    ({bid.logistics.selectedSupplier.distanceFromJobMiles ?? "?"}{" "}
-                    mi to job · {bid.logistics.selectedSupplier.hours})
-                  </span>
-                  <div className="text-emerald-700 font-semibold flex items-center gap-1 mt-0.5">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="space-y-0.5">
+                  <div className="font-bold text-slate-900">
+                    Closest Supply Yard: {bid.logistics.selectedSupplier.name} (
+                    {bid.logistics.selectedSupplier.distanceFromJobMiles ?? "?"}{" "}
+                    mi from job)
+                  </div>
+                  <div className="text-slate-600">
+                    Hours: {bid.logistics.selectedSupplier.hours}
+                  </div>
+                  <a
+                    href={`tel:${bid.logistics.selectedSupplier.phone.replace(
+                      /[^\d+]/g,
+                      ""
+                    )}`}
+                    className="text-emerald-700 font-bold inline-flex items-center gap-1 hover:underline"
+                  >
                     <Phone className="w-3 h-3" />
                     {bid.logistics.selectedSupplier.phone}
-                  </div>
+                  </a>
                 </div>
                 <div className="flex items-center gap-2">
                   <select
@@ -782,14 +738,14 @@ export default function BidBuilderPage({
                         },
                       })
                     }
-                    className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white font-medium"
+                    className="px-2.5 py-1.5 border border-slate-300 rounded-lg bg-white font-semibold"
                   >
                     <option value="company-direct">
-                      We Direct-Buy Materials (+${bid.logistics.deliveryFeeFlat}{" "}
-                      deliv)
+                      We Buy Material Direct (+${bid.logistics.deliveryFeeFlat}{" "}
+                      delivery)
                     </option>
                     <option value="sub-supplied">
-                      Subcontractor Supplies All
+                      Subcontractor Includes Material
                     </option>
                   </select>
                   <button
@@ -801,7 +757,6 @@ export default function BidBuilderPage({
                       })
                     }
                     className="p-1 text-slate-400 hover:text-rose-600"
-                    title="Clear Yard"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -809,15 +764,16 @@ export default function BidBuilderPage({
               </div>
             )}
 
-            {/* Subcontractor + Travel Grid */}
+            {/* Subcontractor Details */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">
-                  Subcontractor Company
+                  <Handshake className="w-3.5 h-3.5 inline mr-1 text-slate-400" />
+                  Subcontractor Name
                 </label>
                 <input
                   value={bid.subcontractor.companyName}
-                  placeholder="Subcontractor Name"
+                  placeholder="Local Subcontractor LLC"
                   onChange={(e) =>
                     setBid({
                       ...bid,
@@ -827,12 +783,13 @@ export default function BidBuilderPage({
                       },
                     })
                   }
-                  className="w-full px-2.5 py-2 border border-slate-300 rounded-lg"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
                 />
               </div>
+
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">
-                  Sub Phone
+                  Subcontractor Phone
                 </label>
                 <input
                   value={bid.subcontractor.phone}
@@ -846,74 +803,103 @@ export default function BidBuilderPage({
                       },
                     })
                   }
-                  className="w-full px-2.5 py-2 border border-slate-300 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold text-slate-600 mb-1">
-                  Flat Sub Quote Override ($)
-                </label>
-                <input
-                  type="number"
-                  placeholder={`Auto: ${fin.subcontractorLineTotal.toFixed(0)}`}
-                  value={bid.subcontractor.lumpSumQuoteOverride ?? ""}
-                  onChange={(e) =>
-                    setBid({
-                      ...bid,
-                      subcontractor: {
-                        ...bid.subcontractor,
-                        lumpSumQuoteOverride: e.target.value
-                          ? parseFloat(e.target.value)
-                          : null,
-                      },
-                    })
-                  }
-                  className="w-full px-2.5 py-2 border border-slate-300 rounded-lg tabular-nums font-semibold"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
                 />
               </div>
 
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">
-                  QA Site Visits / Yr
+                  Flat Sub Bid Override ($ Total)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
+                  allowNull
                   min={0}
-                  value={bid.logistics.siteInspectionVisits}
-                  onChange={(e) =>
+                  placeholder={`Table total: $${fin.subcontractorLineTotal.toFixed(0)}`}
+                  value={bid.subcontractor.lumpSumQuoteOverride}
+                  onChange={() => {}}
+                  onNullableChange={(val) =>
                     setBid({
                       ...bid,
-                      logistics: {
-                        ...bid.logistics,
-                        siteInspectionVisits: parseInt(e.target.value) || 0,
+                      subcontractor: {
+                        ...bid.subcontractor,
+                        lumpSumQuoteOverride: val,
                       },
                     })
                   }
-                  className="w-full px-2.5 py-2 border border-slate-300 rounded-lg tabular-nums"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums font-bold"
                 />
               </div>
+            </div>
+
+            {/* Gas, Travel & Mileage */}
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs pt-3 border-t border-slate-100">
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">
-                  Round-Trip Miles / Visit
+                  Site Check Visits / Yr
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
-                  value={bid.logistics.roundTripInspectionMiles}
-                  onChange={(e) =>
+                  step={1}
+                  value={bid.logistics.siteInspectionVisits}
+                  onChange={(val) =>
                     setBid({
                       ...bid,
                       logistics: {
                         ...bid.logistics,
-                        roundTripInspectionMiles:
-                          parseFloat(e.target.value) || 0,
+                        siteInspectionVisits: Math.round(val),
                       },
                     })
                   }
-                  className="w-full px-2.5 py-2 border border-slate-300 rounded-lg tabular-nums"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
                 />
               </div>
-              <div className="flex items-end pb-1">
+
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">
+                  Round-Trip Miles
+                </label>
+                <SmartNumberInput
+                  min={0}
+                  value={bid.logistics.roundTripInspectionMiles}
+                  onChange={(val) =>
+                    setBid({
+                      ...bid,
+                      logistics: {
+                        ...bid.logistics,
+                        roundTripInspectionMiles: val,
+                      },
+                    })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-600 mb-1">
+                  Or Flat Gas / Travel ($)
+                </label>
+                <SmartNumberInput
+                  allowNull
+                  min={0}
+                  placeholder={`Auto: $${(
+                    fin.inspectionMilesTotal * settings.irsMileageRate
+                  ).toFixed(0)}`}
+                  value={bid.logistics.gasAllowanceOverride}
+                  onChange={() => {}}
+                  onNullableChange={(val) =>
+                    setBid({
+                      ...bid,
+                      logistics: {
+                        ...bid.logistics,
+                        gasAllowanceOverride: val,
+                      },
+                    })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
+                />
+              </div>
+
+              <div className="flex items-end pb-2">
                 <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
                   <input
                     type="checkbox"
@@ -929,16 +915,16 @@ export default function BidBuilderPage({
                     }
                     className="rounded border-slate-300 text-emerald-600"
                   />
-                  Sub COI / Insurance Verified
+                  Sub Insurance / COI Verified
                 </label>
               </div>
             </div>
 
-            {/* Extra Expenses (COI, Dump Fees, Permits) */}
+            {/* Extra Expenses */}
             <div className="pt-3 border-t border-slate-100 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-700">
-                  Additional Expenses (COI/Bond, Dump Fees, Permits)
+                  Other Expenses (Dump Fees, Insurance/COI, Permits, Rentals)
                 </span>
                 <button
                   type="button"
@@ -949,16 +935,16 @@ export default function BidBuilderPage({
                         ...bid.otherExpenses,
                         {
                           id: `exp-${Date.now()}`,
-                          name: "Dump / COI / Permit Expense",
+                          name: "Dump / Insurance / Permit Cost",
                           category: "Bond / COI / Insurance",
-                          cost: 200,
+                          cost: 150,
                         },
                       ],
                     })
                   }
-                  className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1"
+                  className="text-xs font-bold text-emerald-700 hover:text-emerald-800 inline-flex items-center gap-1"
                 >
-                  <Plus className="w-3.5 h-3.5" /> Add Expense
+                  <Plus className="w-3.5 h-3.5" /> Add Cost
                 </button>
               </div>
 
@@ -973,18 +959,15 @@ export default function BidBuilderPage({
                     }}
                     className="flex-1 px-2.5 py-1.5 border border-slate-200 rounded"
                   />
-                  <input
-                    type="number"
+                  <SmartNumberInput
+                    min={0}
                     value={exp.cost}
-                    onChange={(e) => {
+                    onChange={(val) => {
                       const next = [...bid.otherExpenses];
-                      next[idx] = {
-                        ...exp,
-                        cost: parseFloat(e.target.value) || 0,
-                      };
+                      next[idx] = { ...exp, cost: val };
                       setBid({ ...bid, otherExpenses: next });
                     }}
-                    className="w-28 px-2.5 py-1.5 border border-slate-200 rounded tabular-nums"
+                    className="w-28 px-2.5 py-1.5 border border-slate-200 rounded tabular-nums font-semibold"
                   />
                   <button
                     type="button"
@@ -1005,21 +988,22 @@ export default function BidBuilderPage({
             </div>
 
             {/* Notes & Exclusions */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-100 text-xs">
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">
-                  Internal Note for Boss Report
+                  Note for Boss (shown on 1-Page Boss Report)
                 </label>
                 <textarea
                   rows={2}
                   value={bid.notes}
+                  placeholder="Any context the boss needs to know..."
                   onChange={(e) => setBid({ ...bid, notes: e.target.value })}
                   className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg"
                 />
               </div>
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">
-                  Proposal Exclusions
+                  Client Proposal Exclusions
                 </label>
                 <textarea
                   rows={2}
@@ -1034,15 +1018,15 @@ export default function BidBuilderPage({
           </div>
         </div>
 
-        {/* RIGHT 4 COLUMNS: STICKY LIVE MARGIN & PRICING ANALYSIS PANEL */}
+        {/* RIGHT 4 COLS: STICKY AT-A-GLANCE DEAL SUMMARY */}
         <div className="lg:col-span-4 lg:sticky lg:top-[112px] space-y-4">
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Live Contract Analysis
+                Deal Summary
               </span>
               <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold ${
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold ${
                   fin.marginHealth === "healthy"
                     ? "bg-emerald-50 text-emerald-800"
                     : fin.marginHealth === "caution"
@@ -1052,59 +1036,62 @@ export default function BidBuilderPage({
               >
                 {fin.marginHealth === "healthy" ? (
                   <>
-                    <ShieldCheck className="w-3.5 h-3.5" /> On Target
+                    <ShieldCheck className="w-3.5 h-3.5" /> Good Margin
                   </>
                 ) : (
                   <>
-                    <AlertTriangle className="w-3.5 h-3.5" /> Check Margin
+                    <AlertTriangle className="w-3.5 h-3.5" /> Low Margin
                   </>
                 )}
               </span>
             </div>
 
-            {/* Big Contract Price */}
+            {/* Client Price Hero */}
             <div className="bg-slate-900 text-white rounded-xl p-4 tabular-nums">
               <div className="text-[11px] uppercase text-slate-400 font-semibold">
-                Contract Price
+                Total Client Price
               </div>
               <div className="text-3xl font-extrabold mt-0.5">
                 {formatCurrencyWhole(fin.finalContractPrice)}
               </div>
               {bid.contractMonths > 1 && (
-                <div className="text-xs text-emerald-400 font-semibold mt-1">
+                <div className="text-sm text-emerald-400 font-bold mt-1">
                   {formatCurrency(fin.monthlyBilling)} / month (
-                  {bid.contractMonths} equal payments)
+                  {bid.contractMonths} mos)
                 </div>
               )}
             </div>
 
-            {/* Cost Breakdown */}
+            {/* Every Expense Listed Cleanly */}
             <div className="space-y-2 text-xs tabular-nums">
               <div className="flex justify-between py-1 border-b border-slate-100">
-                <span className="text-slate-600">Set-Price Book Standard</span>
+                <span className="text-slate-600">Standard Price Book</span>
                 <span className="font-bold text-slate-900">
                   {formatCurrency(fin.setPriceBookTotal)}
                 </span>
               </div>
               <div className="flex justify-between py-1 border-b border-slate-100">
-                <span className="text-slate-600">Subcontractor Payout</span>
+                <span className="text-slate-600">Subcontractor Pay</span>
                 <span className="font-semibold">
-                  {formatCurrency(fin.subcontractorFinalCost)} (
-                  {fin.subPayoutRatioPercent.toFixed(0)}%)
+                  {formatCurrency(fin.subcontractorFinalCost)}
                 </span>
               </div>
               <div className="flex justify-between py-1 border-b border-slate-100">
-                <span className="text-slate-600">Direct Materials &amp; Deliv</span>
+                <span className="text-slate-600">Materials &amp; Delivery</span>
                 <span className="font-semibold">
                   {formatCurrency(fin.totalDirectMaterialCost)}
                 </span>
               </div>
               <div className="flex justify-between py-1 border-b border-slate-100">
-                <span className="text-slate-600">QA Travel / Gas + Extra</span>
+                <span className="text-slate-600">Gas &amp; Travel</span>
                 <span className="font-semibold">
-                  {formatCurrency(
-                    fin.totalTravelAndGasCost + fin.otherExpensesCost
-                  )}
+                  {formatCurrency(fin.totalTravelAndGasCost)}
+                </span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-slate-100">
+                <span className="text-slate-600">Other Costs</span>
+                <span className="font-semibold">
+                  {formatCurrency(fin.otherExpensesCost)}
                 </span>
               </div>
               <div className="flex justify-between py-1 border-b border-slate-100">
@@ -1117,49 +1104,46 @@ export default function BidBuilderPage({
               </div>
             </div>
 
-            {/* Gross & Net Profit */}
-            <div className="grid grid-cols-2 gap-2.5 bg-slate-50 p-3 rounded-lg border border-slate-200 text-center tabular-nums">
+            {/* Bottom-Line Profit */}
+            <div className="grid grid-cols-2 gap-2.5 bg-emerald-50/60 p-3 rounded-lg border border-emerald-200 text-center tabular-nums">
               <div>
-                <div className="text-[10px] uppercase font-bold text-slate-500">
+                <div className="text-[10px] uppercase font-bold text-slate-600">
                   Gross Profit
                 </div>
-                <div className="text-sm font-extrabold text-slate-900 mt-0.5">
+                <div className="text-base font-extrabold text-slate-900 mt-0.5">
                   {formatCurrencyWhole(fin.grossProfit)}
                 </div>
                 <div className="text-xs font-bold text-emerald-700">
-                  {fin.grossMarginPercent.toFixed(1)}% GM
+                  {fin.grossMarginPercent.toFixed(1)}%
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase font-bold text-slate-500">
+                <div className="text-[10px] uppercase font-bold text-slate-600">
                   Net Profit
                 </div>
-                <div className="text-sm font-extrabold text-emerald-700 mt-0.5">
+                <div className="text-base font-extrabold text-emerald-800 mt-0.5">
                   {formatCurrencyWhole(fin.netProfit)}
                 </div>
-                <div className="text-xs text-slate-600">
+                <div className="text-xs font-semibold text-slate-700">
                   {fin.netMarginPercent.toFixed(1)}% Net
                 </div>
               </div>
             </div>
 
-            {/* Optional Price Override */}
+            {/* Custom Price Override */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                Custom Contract Price Override (optional)
+                Override Final Price (leave blank for standard price)
               </label>
               <div className="flex gap-1.5">
-                <input
-                  type="number"
-                  placeholder={`Standard: ${fin.setPriceBookTotal.toFixed(0)}`}
-                  value={bid.customContractPrice ?? ""}
-                  onChange={(e) =>
-                    setBid({
-                      ...bid,
-                      customContractPrice: e.target.value
-                        ? parseFloat(e.target.value)
-                        : null,
-                    })
+                <SmartNumberInput
+                  allowNull
+                  min={0}
+                  placeholder={`Standard: $${fin.setPriceBookTotal.toFixed(0)}`}
+                  value={bid.customContractPrice}
+                  onChange={() => {}}
+                  onNullableChange={(val) =>
+                    setBid({ ...bid, customContractPrice: val })
                   }
                   className="flex-1 px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-bold tabular-nums"
                 />
@@ -1175,12 +1159,11 @@ export default function BidBuilderPage({
               </div>
             </div>
 
-            {/* Guardrail Warnings */}
             {fin.alerts.length > 0 && (
               <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-[11px] text-amber-900 space-y-1">
                 <div className="font-bold flex items-center gap-1">
                   <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
-                  Guardrail Flags
+                  Pricing Alerts
                 </div>
                 <ul className="list-disc pl-4 space-y-0.5">
                   {fin.alerts.map((a, i) => (
@@ -1190,15 +1173,26 @@ export default function BidBuilderPage({
               </div>
             )}
 
-            {/* Primary Workflow Actions */}
+            {/* Big Send-to-Boss Buttons */}
             <div className="space-y-2 pt-1">
               <Link
-                href={`/bids/${bid.id}/boss-report`}
-                className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-lg text-xs sm:text-sm shadow-sm"
+                href={bossReportHref}
+                className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-lg text-sm shadow-sm"
               >
                 <FileCheck2 className="w-4 h-4" />
                 Open 1-Page Boss Report
               </Link>
+
+              <button
+                type="button"
+                onClick={handleCopyTextForBoss}
+                className="w-full inline-flex items-center justify-center gap-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 font-semibold py-2 rounded-lg text-xs"
+              >
+                <Copy className="w-3.5 h-3.5 text-emerald-700" />
+                {copiedBossText
+                  ? "Copied Summary + Link for Boss!"
+                  : "Copy Text + Link for Boss"}
+              </button>
 
               <button
                 type="button"
@@ -1210,12 +1204,12 @@ export default function BidBuilderPage({
                 {bid.status === "Pending Boss Review" ? (
                   <>
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                    Marked Ready for Boss Review
+                    Marked Waiting on Boss
                   </>
                 ) : (
                   <>
                     <Send className="w-3.5 h-3.5" />
-                    Mark Pending Boss Review
+                    Mark Waiting on Boss
                   </>
                 )}
               </button>
@@ -1224,18 +1218,18 @@ export default function BidBuilderPage({
         </div>
       </div>
 
-      {/* Modal Drawer for Finding Nearest Rock & Mulch Supply Yard */}
+      {/* Supply Yard Finder Modal */}
       {showYardModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full max-h-[90vh] overflow-y-auto p-5 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
                 <h3 className="font-bold text-base text-slate-900">
-                  Select Nearest Supply Yard to {bid.jobAddress}
+                  Closest Rock &amp; Mulch Yards to {bid.jobAddress}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Pulls phone number, hours, and distance straight onto this
-                  contract and the 1-Page Boss Report.
+                  Shows road distance from property, phone number, and store
+                  hours.
                 </p>
               </div>
               <button

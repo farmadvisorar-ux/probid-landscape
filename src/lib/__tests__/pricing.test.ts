@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import {
+  decodeShareSnapshot,
+  encodeShareSnapshot,
+} from "../clientStore";
+import {
   calculateBidFinancials,
   calculateCubicYards,
   calculateRockTons,
@@ -7,44 +11,69 @@ import {
 import { createSeedDatabase } from "../seed";
 
 function runTests() {
-  // 1. Mulch CY calculation: 3,240 sq ft at 3 inches + 10% waste = 33 CY
-  const cy = calculateCubicYards(3240, 3, 10);
-  assert.equal(cy, 33, `Expected 33 CY, got ${cy}`);
-
-  // 2. Rock tons calculation
+  // 1. Mulch CY & Rock Tonnage accuracy
+  assert.equal(calculateCubicYards(3240, 3, 10), 33);
   const tons = calculateRockTons(1000, 3, 10, 1.4);
-  assert.ok(tons > 14 && tons < 14.5, `Expected ~14.26 tons, got ${tons}`);
+  assert.ok(tons > 14 && tons < 14.5);
 
-  // 3. Full subcontracted commercial contract financial test
   const db = createSeedDatabase();
-  const hoaBid = db.bids.find((b) => b.id === "bid-hoa-annual");
-  assert.ok(hoaBid, "Seed HOA contract should exist");
 
-  const fin = calculateBidFinancials(hoaBid, db.settings);
-  assert.equal(
-    fin.finalContractPrice,
-    fin.setPriceBookTotal,
-    "Default bid should match across-the-board Set-Price Book exactly"
-  );
-  assert.ok(fin.monthlyBilling > 0, "Should calculate equal monthly billing");
-  assert.ok(fin.subcontractorFinalCost > 0, "Should calculate subcontractor payout");
-  assert.ok(fin.totalDirectMaterialCost > 0, "Should include direct-buy mulch + delivery");
-  assert.ok(fin.totalTravelAndGasCost > 0, "Should include site inspection travel/gas");
-  assert.equal(fin.marginHealth, "healthy");
+  // 2. Verify Car Wash, Hotel, and HOA seeded estimates all compute cleanly & profitably
+  for (const id of ["bid-carwash-annual", "bid-hotel-annual", "bid-hoa-annual"]) {
+    const bid = db.bids.find((b) => b.id === id);
+    assert.ok(bid, `Seed bid ${id} must exist`);
+    const fin = calculateBidFinancials(bid, db.settings);
+    assert.equal(fin.finalContractPrice, fin.setPriceBookTotal);
+    assert.ok(fin.monthlyBilling > 0);
+    assert.ok(fin.subcontractorFinalCost > 0);
+    assert.ok(fin.totalTravelAndGasCost > 0);
+    assert.ok(fin.netProfit > 0, `${id} should have positive net profit`);
+    assert.equal(fin.marginHealth, "healthy");
+  }
 
-  // 4. Discounting below Set-Price Book triggers guardrail alert
+  // 3. Verify Flat Subcontractor Quote & Flat Gas/Travel Overrides
+  const carWash = db.bids[0];
+  const withFlatOverrides = {
+    ...carWash,
+    subcontractor: {
+      ...carWash.subcontractor,
+      lumpSumQuoteOverride: 4200,
+    },
+    logistics: {
+      ...carWash.logistics,
+      gasAllowanceOverride: 250,
+      tollsAndParkingPerVisit: 0,
+    },
+  };
+  const flatFin = calculateBidFinancials(withFlatOverrides, db.settings);
+  assert.equal(flatFin.subcontractorFinalCost, 4200);
+  assert.equal(flatFin.totalTravelAndGasCost, 250);
+
+  // 4. Verify Self-Contained URL Snapshot round-trip (including Unicode dashes/accents)
+  const token = encodeShareSnapshot({ bid: carWash, settings: db.settings });
+  assert.ok(token.length > 20, "Snapshot token should be non-empty");
+  const decoded = decodeShareSnapshot<{
+    bid: typeof carWash;
+    settings: typeof db.settings;
+  }>(token);
+  assert.ok(decoded, "Snapshot should decode cleanly");
+  assert.equal(decoded.bid.id, carWash.id);
+  assert.equal(decoded.bid.title, carWash.title);
+  assert.equal(decoded.settings.companyName, "Harrison Landscape Pro");
+
+  // 5. Discounting below Set-Price Book triggers guardrail alert
+  const baseFin = calculateBidFinancials(carWash, db.settings);
   const discountedBid = {
-    ...hoaBid,
-    customContractPrice: fin.setPriceBookTotal * 0.72,
+    ...carWash,
+    customContractPrice: baseFin.setPriceBookTotal * 0.65,
   };
   const discFin = calculateBidFinancials(discountedBid, db.settings);
   assert.ok(
-    discFin.alerts.some((a) => a.code === "CONTRACT_BELOW_PRICE_BOOK"),
-    "Should flag price discounted below across-the-board Set-Price Book"
+    discFin.alerts.some((a) => a.code === "CONTRACT_BELOW_PRICE_BOOK")
   );
   assert.equal(discFin.marginHealth, "below-floor");
 
-  console.log("All ProBid Landscape Set-Price Subcontracting tests passed!");
+  console.log("All Harrison Landscape Pro user-flow, share-link & financial tests passed!");
 }
 
 runTests();

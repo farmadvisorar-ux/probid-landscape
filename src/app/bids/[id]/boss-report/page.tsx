@@ -1,7 +1,8 @@
 "use client";
 
-import { use, useEffect, useMemo, useState } from "react";
+import { Suspense, use, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -11,7 +12,9 @@ import {
   FileText,
   Handshake,
   Home,
+  Mail,
   MapPin,
+  MessageSquare,
   Phone,
   Printer,
   RotateCcw,
@@ -19,112 +22,182 @@ import {
   Truck,
 } from "lucide-react";
 import {
+  decodeShareSnapshot,
+  encodeShareSnapshot,
+  loadSingleBid,
+  saveBidEverywhere,
+} from "@/lib/clientStore";
+import {
   calculateBidFinancials,
   formatCurrency,
   formatCurrencyWhole,
 } from "@/lib/pricing";
 import { Bid, CompanySettings } from "@/types";
 
-export default function BossReportPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = use(params);
+function BossReportContent({ id }: { id: string }) {
+  const searchParams = useSearchParams();
   const [bid, setBid] = useState<Bid | null>(null);
   const [settings, setSettings] = useState<CompanySettings | null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [bossNotes, setBossNotes] = useState("");
   const [updating, setUpdating] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedMode, setCopiedMode] = useState<"link" | "text" | null>(null);
 
   useEffect(() => {
-    fetch(`/api/bids/${id}`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.bid) {
-          setBid(d.bid);
-          setBossNotes(d.bid.bossNotes || "");
-        }
-        if (d.settings) setSettings(d.settings);
-      });
-  }, [id]);
+    const encoded = searchParams.get("d");
+    if (encoded) {
+      const snap = decodeShareSnapshot<{ bid: Bid; settings: CompanySettings }>(
+        encoded
+      );
+      if (snap?.bid && snap?.settings) {
+        setBid(snap.bid);
+        setSettings(snap.settings);
+        setBossNotes(snap.bid.bossNotes || "");
+        return;
+      }
+    }
+
+    loadSingleBid(id).then(({ bid: b, settings: s }) => {
+      setSettings(s);
+      if (!b) {
+        setNotFound(true);
+        return;
+      }
+      setBid(b);
+      setBossNotes(b.bossNotes || "");
+    });
+  }, [id, searchParams]);
 
   const fin = useMemo(() => {
     if (!bid || !settings) return null;
     return calculateBidFinancials(bid, settings);
   }, [bid, settings]);
 
+  function getSelfContainedUrl(): string {
+    if (typeof window === "undefined" || !bid || !settings) return "";
+    const token = encodeShareSnapshot({ bid, settings });
+    return `${window.location.origin}/bids/${bid.id}/boss-report${
+      token ? `?d=${token}` : ""
+    }`;
+  }
+
+  function buildExecutiveText(): string {
+    if (!bid || !fin) return "";
+    return [
+      `HARRISON LANDSCAPE PRO — 1-PAGE BID SUMMARY`,
+      `Property: ${bid.propertyName || bid.title} (${bid.propertyType})`,
+      `Address: ${bid.jobAddress}`,
+      `Client Price: ${formatCurrencyWhole(fin.finalContractPrice)}${
+        bid.contractMonths > 1
+          ? ` (${formatCurrencyWhole(fin.monthlyBilling)}/mo x ${bid.contractMonths}m)`
+          : ""
+      }`,
+      `Sub Pay: ${formatCurrencyWhole(fin.subcontractorFinalCost)} | All-In Cost: ${formatCurrencyWhole(
+        fin.totalAllInCost
+      )}`,
+      `Net Profit: ${formatCurrencyWhole(fin.netProfit)} (${fin.grossMarginPercent.toFixed(
+        1
+      )}% Gross / ${fin.netMarginPercent.toFixed(1)}% Net)`,
+      `Open 1-Page Report: ${getSelfContainedUrl()}`,
+    ].join("\n");
+  }
+
+  function handleCopyLink() {
+    navigator.clipboard.writeText(getSelfContainedUrl());
+    setCopiedMode("link");
+    setTimeout(() => setCopiedMode(null), 2200);
+  }
+
+  function handleCopyText() {
+    navigator.clipboard.writeText(buildExecutiveText());
+    setCopiedMode("text");
+    setTimeout(() => setCopiedMode(null), 2200);
+  }
+
   async function handleBossDecision(status: "Approved" | "Revision Requested") {
     if (!bid) return;
     setUpdating(true);
     try {
-      const res = await fetch(`/api/bids/${bid.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          status,
-          bossNotes,
-          bossReviewedAt: new Date().toISOString(),
-          bossReviewedBy: "Owner / Operations Manager",
-        }),
+      const saved = await saveBidEverywhere({
+        ...bid,
+        status,
+        bossNotes,
+        bossReviewedAt: new Date().toISOString(),
+        bossReviewedBy: "Owner / Operations Manager",
       });
-      const data = await res.json();
-      if (data.bid) setBid(data.bid);
+      setBid(saved);
     } finally {
       setUpdating(false);
     }
   }
 
-  function handleCopyLink() {
-    if (typeof window === "undefined") return;
-    navigator.clipboard.writeText(window.location.href);
-    setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 2000);
+  if (notFound) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
+        <h1 className="text-xl font-bold text-slate-900">Report Not Found</h1>
+        <Link
+          href="/"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 text-white text-sm font-bold"
+        >
+          <Home className="w-4 h-4" /> Return to Home
+        </Link>
+      </div>
+    );
   }
 
   if (!bid || !settings || !fin) {
     return (
-      <div className="p-8 text-center text-slate-500">
-        Loading 1-Page Executive Boss Report...
+      <div className="p-8 text-center text-slate-500 text-sm">
+        Opening 1-Page Boss Report...
       </div>
     );
   }
 
   const supplier = bid.logistics.selectedSupplier;
+  const mailtoHref = `mailto:?subject=${encodeURIComponent(
+    `[Bid Review] ${bid.propertyName || bid.title} — ${formatCurrencyWhole(
+      fin.finalContractPrice
+    )}`
+  )}&body=${encodeURIComponent(buildExecutiveText())}`;
 
   const expenseRows = [
     {
-      label: "Subcontractor Field Payout (100% Contracted)",
+      label: "Subcontractor Pay",
       cost: fin.subcontractorFinalCost,
       note: bid.subcontractor.lumpSumQuoteOverride
-        ? `Lump-sum sub quote (${bid.subcontractor.companyName || "TBD"})`
+        ? `Flat sub quote (${bid.subcontractor.companyName || "Sub TBD"})`
         : `${fin.subPayoutRatioPercent.toFixed(1)}% of contract revenue`,
     },
     {
-      label: "Direct-Buy Bulk Materials + Tax + Delivery",
+      label: "Direct Materials & Yard Delivery",
       cost: fin.totalDirectMaterialCost,
       note:
         bid.logistics.materialSupplyMode === "company-direct"
           ? `Mat ${formatCurrencyWhole(fin.directMaterialSubtotal)} + Tax ${formatCurrencyWhole(
               fin.directMaterialTax
             )} + Deliv ${formatCurrencyWhole(fin.materialDeliveryCost)}`
-          : "Subcontractor supplies all materials",
+          : "Included in subcontractor rate",
     },
     {
-      label: "Account Manager QA Travel, Gas & Tolls",
+      label: "Gas, Mileage & Site Travel",
       cost: fin.totalTravelAndGasCost,
-      note: `${bid.logistics.siteInspectionVisits} site visits · ${fin.inspectionMilesTotal} mi`,
+      note: `${bid.logistics.siteInspectionVisits} site visits (${fin.inspectionMilesTotal} mi)`,
     },
     {
-      label: "COI / Bond, Dump Fees, Permits & Other Direct",
+      label: "Insurance/COI, Dump Fees & Permits",
       cost: fin.otherExpensesCost,
-      note: `${bid.otherExpenses.length} line item(s)`,
+      note: `${bid.otherExpenses.length} extra item(s)`,
+    },
+    {
+      label: `Company Overhead (${settings.overheadAdminPercent}%) + Contingency (${settings.contingencyPercent}%)`,
+      cost: fin.overheadAdminCost + fin.contingencyCost,
+      note: "Admin, billing & risk buffer",
     },
   ];
 
   return (
     <div className="min-h-screen bg-slate-200 py-5 px-3 sm:px-6 print:bg-white print:p-0">
-      {/* Toolbar (Hidden on Print/PDF) */}
+      {/* Top Action Bar (Hidden on Print) */}
       <div className="no-print max-w-[8.5in] mx-auto mb-4 flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-white px-4 py-3 rounded-xl shadow">
         <div className="flex items-center gap-2">
           <Link
@@ -139,7 +212,7 @@ export default function BossReportPage({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            Edit Worksheet
+            Edit Estimate
           </Link>
           <Link
             href={`/bids/${bid.id}/proposal`}
@@ -150,45 +223,60 @@ export default function BossReportPage({
           </Link>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
-            onClick={handleCopyLink}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold"
+            onClick={handleCopyText}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold"
           >
-            <Copy className="w-3.5 h-3.5" />
-            {copiedLink ? "Boss Link Copied!" : "Copy Boss Link"}
+            <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
+            {copiedMode === "text" ? "Text Copied!" : "Copy Text"}
           </button>
           <button
+            onClick={handleCopyLink}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            {copiedMode === "link" ? "Link Copied!" : "Copy Boss Link"}
+          </button>
+          <a
+            href={mailtoHref}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold"
+          >
+            <Mail className="w-3.5 h-3.5" />
+            Email
+          </a>
+          <button
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
           >
             <Printer className="w-3.5 h-3.5" />
-            Print / Save 1-Page PDF
+            Print / Save PDF
           </button>
         </div>
       </div>
 
-      {/* STRICT ONE-PAGE US LETTER SHEET */}
+      {/* STRICT 1-PAGE US LETTER EXECUTIVE SHEET */}
       <div className="boss-report-sheet max-w-[8.5in] mx-auto bg-white rounded-xl shadow-lg border border-slate-300 p-6 sm:p-7 space-y-4 text-slate-900">
-        {/* 1. Header */}
-        <div className="flex items-start justify-between gap-4 border-b-2 border-brand-900 pb-3">
+        {/* Header */}
+        <div className="flex items-start justify-between gap-4 border-b-2 border-slate-900 pb-3">
           <div>
-            <div className="text-[11px] font-bold uppercase tracking-widest text-brand-700">
-              {settings.companyName} · 1-Page Executive Contract Review
+            <div className="text-[11px] font-bold uppercase tracking-widest text-emerald-700">
+              {settings.companyName} · 1-Page Executive Bid Summary
             </div>
             <h1 className="text-xl font-extrabold text-slate-900 leading-tight mt-0.5">
-              {bid.title}
+              {bid.propertyName || bid.title}
             </h1>
             <div className="text-xs text-slate-600 mt-1 flex flex-wrap gap-x-3 gap-y-0.5">
               <span>
-                <strong>Client:</strong> {bid.clientName || "—"}
+                <strong>Type:</strong> {bid.propertyType}
               </span>
+              {bid.clientName && (
+                <span>
+                  <strong>Client:</strong> {bid.clientName}
+                </span>
+              )}
               <span>
-                <strong>Property:</strong> {bid.propertyName || "—"} (
-                {bid.propertyType})
-              </span>
-              <span>
-                <strong>Job Site:</strong> {bid.jobAddress}
+                <strong>Address:</strong> {bid.jobAddress}
               </span>
             </div>
           </div>
@@ -198,91 +286,62 @@ export default function BossReportPage({
               {bid.status}
             </div>
             <div className="text-[11px] text-slate-600 mt-1 font-mono">
-              {bid.bidNumber} · {bid.contractType}
+              {bid.bidNumber} ·{" "}
+              {bid.contractMonths > 1
+                ? `${bid.contractMonths}-Month Contract`
+                : "One-Time Project"}
             </div>
             <div className="text-[11px] text-slate-500">
-              Est: {bid.estimatorName} ·{" "}
+              By {bid.estimatorName} ·{" "}
               {new Date(bid.updatedAt).toLocaleDateString()}
             </div>
           </div>
         </div>
 
-        {/* 2. Hero KPI Strip */}
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 tabular-nums">
-          <div className="bg-brand-950 text-white rounded-lg p-2.5">
-            <div className="text-[10px] uppercase tracking-wider text-brand-200 font-semibold">
-              Contract Price
+        {/* 4 Big At-a-Glance Hero Boxes */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 tabular-nums">
+          <div className="bg-slate-900 text-white rounded-lg p-3">
+            <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+              Client Price
             </div>
-            <div className="text-lg font-extrabold leading-tight mt-0.5">
+            <div className="text-xl font-extrabold leading-tight mt-0.5">
               {formatCurrencyWhole(fin.finalContractPrice)}
             </div>
-            <div className="text-[10px] text-brand-200">
+            <div className="text-[11px] text-emerald-400 font-semibold mt-0.5">
               {bid.contractMonths > 1
-                ? `${formatCurrencyWhole(fin.monthlyBilling)}/mo (${bid.contractMonths}m)`
-                : "One-Time"}
+                ? `${formatCurrencyWhole(fin.monthlyBilling)} / mo`
+                : "One-Time Billing"}
             </div>
           </div>
 
-          <div className="bg-slate-100 rounded-lg p-2.5 border border-slate-200">
+          <div className="bg-slate-100 rounded-lg p-3 border border-slate-200">
             <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-              Set-Price Book
+              All-In Cost (Sub + OH)
             </div>
-            <div className="text-base font-bold text-slate-900 mt-0.5">
-              {formatCurrencyWhole(fin.setPriceBookTotal)}
+            <div className="text-lg font-extrabold text-slate-900 mt-0.5">
+              {formatCurrencyWhole(fin.totalAllInCost)}
             </div>
-            <div
-              className={`text-[10px] font-bold ${
-                fin.priceVarianceFromBook < -1
-                  ? "text-rose-700"
-                  : "text-emerald-700"
-              }`}
-            >
-              {fin.priceVarianceFromBook === 0
-                ? "Exact Book Price"
-                : `${fin.priceVarianceFromBook > 0 ? "+" : ""}${formatCurrencyWhole(
-                    fin.priceVarianceFromBook
-                  )} vs Book`}
+            <div className="text-[11px] text-slate-600 mt-0.5">
+              Sub Pay: {formatCurrencyWhole(fin.subcontractorFinalCost)}
             </div>
           </div>
 
-          <div className="bg-slate-100 rounded-lg p-2.5 border border-slate-200">
-            <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-              Sub Payout
+          <div className="bg-emerald-50/70 rounded-lg p-3 border border-emerald-200">
+            <div className="text-[10px] uppercase tracking-wider text-emerald-800 font-semibold">
+              Net Profit (Clear)
             </div>
-            <div className="text-base font-bold text-slate-900 mt-0.5">
-              {formatCurrencyWhole(fin.subcontractorFinalCost)}
-            </div>
-            <div className="text-[10px] text-slate-600">
-              {fin.subPayoutRatioPercent.toFixed(1)}% of Rev
-            </div>
-          </div>
-
-          <div className="bg-slate-100 rounded-lg p-2.5 border border-slate-200">
-            <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-              Gross Profit
-            </div>
-            <div className="text-base font-bold text-slate-900 mt-0.5">
-              {formatCurrencyWhole(fin.grossProfit)}
-            </div>
-            <div className="text-[10px] font-bold text-emerald-700">
-              {fin.grossMarginPercent.toFixed(1)}% GM
-            </div>
-          </div>
-
-          <div className="bg-slate-100 rounded-lg p-2.5 border border-slate-200">
-            <div className="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">
-              Net Profit
-            </div>
-            <div className="text-base font-bold text-emerald-700 mt-0.5">
+            <div className="text-lg font-extrabold text-emerald-800 mt-0.5">
               {formatCurrencyWhole(fin.netProfit)}
             </div>
-            <div className="text-[10px] font-semibold text-slate-600">
-              {fin.netMarginPercent.toFixed(1)}% Net
+            <div className="text-[11px] text-emerald-700 font-semibold mt-0.5">
+              {bid.contractMonths > 1
+                ? `${formatCurrencyWhole(fin.netProfit / bid.contractMonths)}/mo clear`
+                : `${fin.netMarginPercent.toFixed(1)}% Net`}
             </div>
           </div>
 
           <div
-            className={`rounded-lg p-2.5 border ${
+            className={`rounded-lg p-3 border ${
               fin.marginHealth === "healthy"
                 ? "bg-emerald-50 border-emerald-300 text-emerald-900"
                 : fin.marginHealth === "caution"
@@ -291,35 +350,28 @@ export default function BossReportPage({
             }`}
           >
             <div className="text-[10px] uppercase tracking-wider font-semibold">
-              Margin Health
+              Gross Margin
             </div>
-            <div className="text-sm font-extrabold mt-1 flex items-center gap-1">
+            <div className="text-lg font-extrabold mt-0.5 flex items-center gap-1">
               {fin.marginHealth === "healthy" ? (
-                <>
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" /> ON TARGET
-                </>
-              ) : fin.marginHealth === "caution" ? (
-                <>
-                  <AlertTriangle className="w-4 h-4 text-amber-600" /> CAUTION
-                </>
+                <ShieldCheck className="w-4 h-4 text-emerald-600" />
               ) : (
-                <>
-                  <AlertTriangle className="w-4 h-4 text-rose-600" /> BELOW FLOOR
-                </>
+                <AlertTriangle className="w-4 h-4 text-rose-600" />
               )}
+              {fin.grossMarginPercent.toFixed(1)}%
             </div>
-            <div className="text-[10px] opacity-80">
-              Floor {settings.minGrossMarginPercent}% / Target{" "}
-              {settings.targetGrossMarginPercent}%
+            <div className="text-[11px] opacity-85 mt-0.5">
+              Target {settings.targetGrossMarginPercent}% · Min{" "}
+              {settings.minGrossMarginPercent}%
             </div>
           </div>
         </div>
 
-        {/* 3. Two-Column Expense Breakdown + Subcontractor & Local Supply Yard */}
+        {/* Middle Section: Complete Expense Breakdown + Sub & Closest Yard */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
           <div className="md:col-span-7 border border-slate-200 rounded-lg overflow-hidden">
             <div className="bg-slate-100 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-700 border-b border-slate-200">
-              Contract Cost, Sub Payout, Materials &amp; Overhead Breakdown
+              Complete Expense Breakdown
             </div>
             <table className="w-full text-xs tabular-nums">
               <tbody className="divide-y divide-slate-100">
@@ -347,31 +399,12 @@ export default function BossReportPage({
                     </tr>
                   );
                 })}
-                <tr className="bg-slate-50 font-semibold">
-                  <td className="py-1.5 px-3">
-                    Admin Overhead ({settings.overheadAdminPercent}%) +
-                    Contingency ({settings.contingencyPercent}%)
-                  </td>
-                  <td className="py-1.5 px-2 text-right">
-                    {formatCurrency(fin.overheadAdminCost + fin.contingencyCost)}
-                  </td>
-                  <td className="py-1.5 px-3 text-right text-slate-500">
-                    {fin.finalContractPrice > 0
-                      ? (
-                          ((fin.overheadAdminCost + fin.contingencyCost) /
-                            fin.finalContractPrice) *
-                          100
-                        ).toFixed(1)
-                      : "0.0"}
-                    %
-                  </td>
-                </tr>
-                <tr className="bg-emerald-50/70 font-bold text-emerald-900">
-                  <td className="py-1.5 px-3">Projected Net Profit</td>
-                  <td className="py-1.5 px-2 text-right">
+                <tr className="bg-emerald-50 font-extrabold text-emerald-900">
+                  <td className="py-2 px-3">Bottom-Line Net Profit</td>
+                  <td className="py-2 px-2 text-right">
                     {formatCurrency(fin.netProfit)}
                   </td>
-                  <td className="py-1.5 px-3 text-right">
+                  <td className="py-2 px-3 text-right">
                     {fin.netMarginPercent.toFixed(1)}%
                   </td>
                 </tr>
@@ -379,13 +412,12 @@ export default function BossReportPage({
             </table>
           </div>
 
-          <div className="md:col-span-5 flex flex-col gap-3">
-            {/* Subcontractor Box */}
+          <div className="md:col-span-5 flex flex-col gap-2.5">
             <div className="border border-slate-200 rounded-lg p-3 space-y-1 text-xs">
               <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-700 border-b border-slate-100 pb-1">
                 <span className="flex items-center gap-1">
-                  <Handshake className="w-3.5 h-3.5 text-brand-600" />
-                  Assigned Subcontractor
+                  <Handshake className="w-3.5 h-3.5 text-emerald-600" />
+                  Subcontractor
                 </span>
                 <span
                   className={`text-[10px] font-bold ${
@@ -394,31 +426,29 @@ export default function BossReportPage({
                       : "text-amber-700"
                   }`}
                 >
-                  {bid.subcontractor.coiVerified ? "COI Verified" : "COI Pending"}
+                  {bid.subcontractor.coiVerified ? "COI Verified" : "COI Needed"}
                 </span>
               </div>
               <div className="font-bold text-slate-900">
-                {bid.subcontractor.companyName || "Unassigned — Needs Sub Quote"}
+                {bid.subcontractor.companyName || "To Be Assigned"}
               </div>
-              {(bid.subcontractor.contactName || bid.subcontractor.phone) && (
+              {bid.subcontractor.phone && (
                 <div className="text-[11px] text-slate-600">
-                  {bid.subcontractor.contactName}{" "}
-                  {bid.subcontractor.phone ? `· ${bid.subcontractor.phone}` : ""}
+                  Phone: {bid.subcontractor.phone}
                 </div>
               )}
             </div>
 
-            {/* Nearest Rock / Mulch Yard Box */}
             <div className="border border-slate-200 rounded-lg p-3 space-y-1 text-xs">
               <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-700 border-b border-slate-100 pb-1">
                 <span className="flex items-center gap-1">
-                  <Truck className="w-3.5 h-3.5 text-brand-600" />
-                  Nearest Rock / Mulch Yard
+                  <Truck className="w-3.5 h-3.5 text-emerald-600" />
+                  Closest Rock / Mulch Yard
                 </span>
-                <span className="text-[10px] font-semibold text-brand-700">
+                <span className="text-[10px] font-semibold text-emerald-700">
                   {bid.logistics.materialSupplyMode === "company-direct"
-                    ? "Direct-Buy"
-                    : "Sub-Supplied"}
+                    ? "Direct Buy"
+                    : "Sub Supplies"}
                 </span>
               </div>
               {supplier ? (
@@ -426,14 +456,14 @@ export default function BossReportPage({
                   <div className="font-bold text-slate-900 text-xs">
                     {supplier.name}
                   </div>
-                  <div className="text-slate-600 flex items-start gap-1">
-                    <MapPin className="w-3 h-3 mt-0.5 shrink-0 text-slate-400" />
+                  <div className="text-slate-600 flex items-center gap-1">
+                    <MapPin className="w-3 h-3 shrink-0 text-slate-400" />
                     <span>
-                      {supplier.distanceFromJobMiles ?? "?"} mi from job site (
+                      {supplier.distanceFromJobMiles ?? "?"} mi from job (
                       {supplier.driveTimeFromJobMins ?? "?"} min)
                     </span>
                   </div>
-                  <div className="font-semibold text-brand-700 flex items-center gap-1">
+                  <div className="font-bold text-emerald-700 flex items-center gap-1">
                     <Phone className="w-3 h-3 shrink-0" />
                     <span>{supplier.phone}</span>
                   </div>
@@ -444,12 +474,11 @@ export default function BossReportPage({
                 </div>
               ) : (
                 <div className="text-[11px] text-slate-500">
-                  No bulk supply yard selected.
+                  No local supply yard attached to this quote.
                 </div>
               )}
             </div>
 
-            {/* Guardrails */}
             <div
               className={`border rounded-lg p-2.5 flex-1 ${
                 fin.alerts.length > 0
@@ -458,14 +487,14 @@ export default function BossReportPage({
               }`}
             >
               <div className="text-[10px] font-bold uppercase tracking-wider mb-1 text-slate-800">
-                {fin.alerts.length > 0
-                  ? `Guardrail Flags (${fin.alerts.length})`
-                  : "Set-Price Compliance"}
+                Standard Pricing Check
               </div>
               {fin.alerts.length === 0 ? (
-                <div className="text-[11px] text-emerald-800 flex items-center gap-1.5">
+                <div className="text-[11px] text-emerald-800 flex items-center gap-1.5 font-medium">
                   <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  Matches across-the-board Set-Price Book &amp; margin floor.
+                  100% aligned with standard company pricing ({formatCurrencyWhole(
+                    fin.setPriceBookTotal
+                  )}).
                 </div>
               ) : (
                 <ul className="text-[10px] text-amber-900 list-disc pl-4 space-y-0.5">
@@ -474,17 +503,21 @@ export default function BossReportPage({
                   ))}
                 </ul>
               )}
+              {bid.notes && (
+                <div className="text-[11px] text-slate-700 mt-1.5 pt-1.5 border-t border-slate-200/70">
+                  <strong>Note:</strong> {bid.notes}
+                </div>
+              )}
             </div>
           </div>
         </div>
 
-        {/* 4. Scope vs Sub Spread Table */}
+        {/* Scope Table */}
         <div className="border border-slate-200 rounded-lg overflow-hidden">
           <div className="bg-slate-100 px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-700 border-b border-slate-200 flex justify-between">
-            <span>Contract Scope: Set-Price Book vs. Sub Payout</span>
+            <span>Included Services ({bid.scopeItems.length})</span>
             <span>
-              {bid.scopeItems.length} Services · {fin.totalVisitsPerYear} Peak
-              Visits/Yr
+              Standard Book Price: {formatCurrencyWhole(fin.setPriceBookTotal)}
             </span>
           </div>
           <table className="w-full text-[11px] tabular-nums">
@@ -492,10 +525,10 @@ export default function BossReportPage({
               <tr className="border-b border-slate-200 text-slate-500 text-left">
                 <th className="py-1 px-3">Service</th>
                 <th className="py-1 px-2 text-right">Qty &amp; Visits</th>
-                <th className="py-1 px-2 text-right">Set Rate</th>
-                <th className="py-1 px-2 text-right">Client Total</th>
-                <th className="py-1 px-2 text-right">Sub + Mat Cost</th>
-                <th className="py-1 px-3 text-right">Spread</th>
+                <th className="py-1 px-2 text-right">Rate</th>
+                <th className="py-1 px-2 text-right">Client Price</th>
+                <th className="py-1 px-2 text-right">Sub Cost</th>
+                <th className="py-1 px-3 text-right">Margin</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -528,17 +561,17 @@ export default function BossReportPage({
           </table>
         </div>
 
-        {/* 5. Boss Sign-Off */}
+        {/* Boss Sign-Off */}
         <div className="border-t-2 border-slate-200 pt-3">
           <div className="no-print flex flex-col sm:flex-row gap-3 items-stretch sm:items-end justify-between bg-slate-50 p-3 rounded-lg border border-slate-200">
             <div className="flex-1">
               <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
-                Boss / Manager Review Notes
+                Boss Decision Notes
               </label>
               <input
                 value={bossNotes}
                 onChange={(e) => setBossNotes(e.target.value)}
-                placeholder="Optional note before approving or requesting revision..."
+                placeholder="Optional feedback or approval note..."
                 className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
               />
             </div>
@@ -550,23 +583,23 @@ export default function BossReportPage({
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-bold"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                Request Revision
+                Request Changes
               </button>
               <button
                 type="button"
                 disabled={updating}
                 onClick={() => handleBossDecision("Approved")}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                Approve Contract
+                Approve Bid
               </button>
             </div>
           </div>
 
           <div className="hidden print:flex justify-between items-end pt-2 text-xs text-slate-700">
             <div>
-              <strong>Boss Decision:</strong> [ &nbsp; ] Approved &nbsp;&nbsp; [
+              <strong>Decision:</strong> [ &nbsp; ] Approved &nbsp;&nbsp; [
               &nbsp; ] Revise {bid.bossNotes ? `| Note: ${bid.bossNotes}` : ""}
             </div>
             <div className="flex gap-6">
@@ -577,5 +610,24 @@ export default function BossReportPage({
         </div>
       </div>
     </div>
+  );
+}
+
+export default function BossReportPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = use(params);
+  return (
+    <Suspense
+      fallback={
+        <div className="p-8 text-center text-slate-500 text-sm">
+          Opening 1-Page Boss Report...
+        </div>
+      }
+    >
+      <BossReportContent id={id} />
+    </Suspense>
   );
 }

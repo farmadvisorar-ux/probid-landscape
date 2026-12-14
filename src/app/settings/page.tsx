@@ -12,6 +12,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { SmartNumberInput } from "@/components/SmartNumberInput";
+import { loadAllData, saveSettingsEverywhere } from "@/lib/clientStore";
 import { CompanySettings } from "@/types";
 
 export default function SettingsPage() {
@@ -20,22 +22,15 @@ export default function SettingsPage() {
   const [savedToast, setSavedToast] = useState(false);
 
   useEffect(() => {
-    fetch("/api/settings", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => setSettings(d.settings));
+    loadAllData().then((db) => setSettings(db.settings));
   }, []);
 
   async function handleSave() {
     if (!settings) return;
     setSaving(true);
     try {
-      const res = await fetch("/api/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(settings),
-      });
-      const data = await res.json();
-      setSettings(data.settings);
+      const saved = await saveSettingsEverywhere(settings);
+      setSettings(saved);
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 2500);
     } finally {
@@ -46,8 +41,8 @@ export default function SettingsPage() {
   if (!settings) {
     return (
       <AppShell>
-        <div className="max-w-6xl mx-auto p-8 text-slate-500">
-          Loading Across-the-Board Set-Price Book...
+        <div className="max-w-6xl mx-auto p-8 text-slate-500 text-sm">
+          Loading Set-Price Book...
         </div>
       </AppShell>
     );
@@ -59,40 +54,38 @@ export default function SettingsPage() {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-slate-900">
-              Across-the-Board Commercial Set-Price Book
+              Company Set-Price Book &amp; Margin Rules
             </h1>
             <p className="text-sm text-slate-600 mt-0.5">
-              Fixed client unit rates &amp; target subcontractor payouts used across
-              every commercial contract bid — 100% subcontracted model, no company
-              yard required.
+              Standard unit prices and target subcontractor payouts so every
+              estimator bids consistently across the board.
             </p>
           </div>
 
           <button
             onClick={handleSave}
             disabled={saving}
-            className="inline-flex items-center gap-2 bg-brand-700 hover:bg-brand-800 text-white font-semibold px-5 py-2.5 rounded-lg shadow-sm"
+            className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-5 py-2.5 rounded-lg shadow-sm text-sm"
           >
             {savedToast ? (
               <>
                 <CheckCircle2 className="w-4 h-4" />
-                Set-Price Book Saved!
+                Saved!
               </>
             ) : (
               <>
                 <Save className="w-4 h-4" />
-                {saving ? "Saving..." : "Save Set-Price Book"}
+                {saving ? "Saving..." : "Save Price Book"}
               </>
             )}
           </button>
         </div>
 
-        {/* Company Info + Margin & Admin Guardrails */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
             <div className="flex items-center gap-2 font-bold text-slate-900">
-              <Building2 className="w-4 h-4 text-brand-600" />
-              Company Identity &amp; Site Inspection Travel Defaults
+              <Building2 className="w-4 h-4 text-emerald-600" />
+              Company Info &amp; Travel Defaults
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <div className="sm:col-span-2">
@@ -121,7 +114,7 @@ export default function SettingsPage() {
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Contracts Email
+                  Email
                 </label>
                 <input
                   value={settings.companyEmail}
@@ -135,56 +128,48 @@ export default function SettingsPage() {
 
             <div className="pt-2 border-t border-slate-100">
               <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 mb-2">
-                <Car className="w-3.5 h-3.5 text-brand-600" />
-                Account Manager / QA Site Visit Travel &amp; Gas Defaults
+                <Car className="w-3.5 h-3.5 text-emerald-600" />
+                Gas &amp; Mileage Defaults
               </div>
               <div className="grid grid-cols-3 gap-3 text-sm">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                     Mileage Rate ($/mi)
                   </label>
-                  <input
-                    type="number"
-                    step="0.05"
+                  <SmartNumberInput
+                    min={0}
                     value={settings.irsMileageRate}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        irsMileageRate: parseFloat(e.target.value) || 0,
-                      })
+                    onChange={(v) =>
+                      setSettings({ ...settings, irsMileageRate: v })
                     }
                     className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg tabular-nums"
                   />
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Fuel ($/gal)
+                    Gas ($/gal)
                   </label>
-                  <input
-                    type="number"
-                    step="0.05"
+                  <SmartNumberInput
+                    min={0}
                     value={settings.fuelPricePerGallon}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        fuelPricePerGallon: parseFloat(e.target.value) || 0,
-                      })
+                    onChange={(v) =>
+                      setSettings({ ...settings, fuelPricePerGallon: v })
                     }
                     className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg tabular-nums"
                   />
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                    Default QA Visits/Yr
+                    Default Visits/Yr
                   </label>
-                  <input
-                    type="number"
+                  <SmartNumberInput
+                    min={0}
+                    step={1}
                     value={settings.defaultSiteVisitsPerYear}
-                    onChange={(e) =>
+                    onChange={(v) =>
                       setSettings({
                         ...settings,
-                        defaultSiteVisitsPerYear:
-                          parseInt(e.target.value) || 0,
+                        defaultSiteVisitsPerYear: Math.round(v),
                       })
                     }
                     className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg tabular-nums"
@@ -196,61 +181,51 @@ export default function SettingsPage() {
 
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
             <div className="flex items-center gap-2 font-bold text-slate-900">
-              <ShieldCheck className="w-4 h-4 text-brand-600" />
-              Contract Margin, Overhead &amp; Guardrail Thresholds
+              <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              Profit Margin &amp; Overhead Standards
             </div>
             <p className="text-xs text-slate-500">
-              Any commercial bid that discounts below the Set-Price Book or falls
-              under the Gross Margin Floor is automatically red-flagged on the
-              1-Page Boss Report.
+              Estimates below your Minimum Margin % are automatically flagged on
+              the 1-Page Boss Report.
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
               <div>
                 <label className="block text-xs font-semibold text-rose-700 mb-1">
-                  Gross Margin Floor %
+                  Minimum Margin %
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
+                  min={0}
+                  max={95}
                   value={settings.minGrossMarginPercent}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      minGrossMarginPercent: parseFloat(e.target.value) || 0,
-                    })
+                  onChange={(v) =>
+                    setSettings({ ...settings, minGrossMarginPercent: v })
                   }
                   className="w-full px-3 py-2 border border-rose-200 bg-rose-50/40 rounded-lg tabular-nums font-bold"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-emerald-700 mb-1">
-                  Target Gross Margin %
+                  Target Margin %
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
+                  min={0}
+                  max={95}
                   value={settings.targetGrossMarginPercent}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      targetGrossMarginPercent:
-                        parseFloat(e.target.value) || 0,
-                    })
+                  onChange={(v) =>
+                    setSettings({ ...settings, targetGrossMarginPercent: v })
                   }
                   className="w-full px-3 py-2 border border-emerald-200 bg-emerald-50/40 rounded-lg tabular-nums font-bold"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Admin / Overhead %
+                  Overhead %
                 </label>
-                <input
-                  type="number"
-                  step="0.5"
+                <SmartNumberInput
+                  min={0}
                   value={settings.overheadAdminPercent}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      overheadAdminPercent: parseFloat(e.target.value) || 0,
-                    })
+                  onChange={(v) =>
+                    setSettings({ ...settings, overheadAdminPercent: v })
                   }
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
                 />
@@ -259,49 +234,37 @@ export default function SettingsPage() {
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Contingency %
                 </label>
-                <input
-                  type="number"
-                  step="0.5"
+                <SmartNumberInput
+                  min={0}
                   value={settings.contingencyPercent}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      contingencyPercent: parseFloat(e.target.value) || 0,
-                    })
+                  onChange={(v) =>
+                    setSettings({ ...settings, contingencyPercent: v })
                   }
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Material Sales Tax %
+                  Sales Tax %
                 </label>
-                <input
-                  type="number"
-                  step="0.25"
+                <SmartNumberInput
+                  min={0}
                   value={settings.salesTaxPercent}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      salesTaxPercent: parseFloat(e.target.value) || 0,
-                    })
+                  onChange={(v) =>
+                    setSettings({ ...settings, salesTaxPercent: v })
                   }
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Bulk Waste Factor %
+                  Waste Factor %
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
+                  min={0}
                   value={settings.defaultWasteFactorPercent}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      defaultWasteFactorPercent:
-                        parseFloat(e.target.value) || 0,
-                    })
+                  onChange={(v) =>
+                    setSettings({ ...settings, defaultWasteFactorPercent: v })
                   }
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
                 />
@@ -310,18 +273,12 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        {/* Standardized Across-the-Board Set-Price Book Table */}
+        {/* Price Book Table */}
         <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
-            <div>
-              <div className="flex items-center gap-2 font-bold text-slate-900">
-                <BookOpen className="w-4 h-4 text-brand-600" />
-                Set Client Price Book &amp; Target Subcontractor Payouts
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Every estimator pulls from these exact rates so all commercial bids
-                stay uniform across properties.
-              </p>
+            <div className="flex items-center gap-2 font-bold text-slate-900">
+              <BookOpen className="w-4 h-4 text-emerald-600" />
+              Standard Commercial Services &amp; Rates
             </div>
             <button
               type="button"
@@ -332,7 +289,7 @@ export default function SettingsPage() {
                     ...settings.priceBook,
                     {
                       id: `pb-${Date.now()}`,
-                      name: "New Commercial Contract Service",
+                      name: "New Standard Service",
                       category: "Turf Maintenance",
                       unit: "1,000 sq ft",
                       setClientRate: 10,
@@ -344,9 +301,9 @@ export default function SettingsPage() {
                   ],
                 })
               }
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-brand-50 text-brand-800 hover:bg-brand-100 text-xs font-bold"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 hover:bg-emerald-100 text-xs font-bold"
             >
-              <Plus className="w-3.5 h-3.5" /> Add Set-Price Service
+              <Plus className="w-3.5 h-3.5" /> Add Service
             </button>
           </div>
 
@@ -354,16 +311,15 @@ export default function SettingsPage() {
             <table className="w-full text-sm text-left border-collapse">
               <thead>
                 <tr className="text-[11px] text-slate-500 uppercase border-b border-slate-200 bg-slate-50">
-                  <th className="py-2.5 px-3">Commercial Service</th>
+                  <th className="py-2.5 px-3">Service Name</th>
                   <th className="py-2.5 px-2">Unit</th>
-                  <th className="py-2.5 px-2">Std Visits/Yr</th>
-                  <th className="py-2.5 px-2 text-brand-800">
-                    Set Client Rate ($)
+                  <th className="py-2.5 px-2">Visits/Yr</th>
+                  <th className="py-2.5 px-2 text-emerald-800">
+                    Your Rate ($)
                   </th>
-                  <th className="py-2.5 px-2">Target Sub Pay ($)</th>
-                  <th className="py-2.5 px-2">Direct Mat. ($)</th>
-                  <th className="py-2.5 px-2 text-right">Target Spread</th>
-                  <th className="py-2.5 px-2">Bulk Type</th>
+                  <th className="py-2.5 px-2">Sub Rate ($)</th>
+                  <th className="py-2.5 px-2">Material ($)</th>
+                  <th className="py-2.5 px-2 text-right">Margin</th>
                   <th className="py-2.5 px-2"></th>
                 </tr>
               </thead>
@@ -373,7 +329,8 @@ export default function SettingsPage() {
                     item.targetSubRate + (item.defaultMaterialCostPerUnit || 0);
                   const spreadPct =
                     item.setClientRate > 0
-                      ? ((item.setClientRate - estCost) / item.setClientRate) * 100
+                      ? ((item.setClientRate - estCost) / item.setClientRate) *
+                        100
                       : 0;
                   return (
                     <tr key={item.id}>
@@ -400,18 +357,15 @@ export default function SettingsPage() {
                         />
                       </td>
                       <td className="py-2 px-2">
-                        <input
-                          type="number"
+                        <SmartNumberInput
                           min={1}
+                          step={1}
                           value={item.defaultVisitsPerYear}
-                          onChange={(e) => {
+                          onChange={(v) => {
                             const next = [...settings.priceBook];
                             next[idx] = {
                               ...item,
-                              defaultVisitsPerYear: Math.max(
-                                1,
-                                parseInt(e.target.value) || 1
-                              ),
+                              defaultVisitsPerYear: Math.max(1, Math.round(v)),
                             };
                             setSettings({ ...settings, priceBook: next });
                           }}
@@ -419,48 +373,38 @@ export default function SettingsPage() {
                         />
                       </td>
                       <td className="py-2 px-2">
-                        <input
-                          type="number"
-                          step="0.25"
+                        <SmartNumberInput
+                          min={0}
                           value={item.setClientRate}
-                          onChange={(e) => {
+                          onChange={(v) => {
                             const next = [...settings.priceBook];
-                            next[idx] = {
-                              ...item,
-                              setClientRate: parseFloat(e.target.value) || 0,
-                            };
+                            next[idx] = { ...item, setClientRate: v };
                             setSettings({ ...settings, priceBook: next });
                           }}
-                          className="w-24 px-2 py-1.5 border border-brand-300 bg-brand-50/40 rounded text-xs font-bold tabular-nums"
+                          className="w-24 px-2 py-1.5 border border-emerald-300 bg-emerald-50/40 rounded text-xs font-bold tabular-nums"
                         />
                       </td>
                       <td className="py-2 px-2">
-                        <input
-                          type="number"
-                          step="0.25"
+                        <SmartNumberInput
+                          min={0}
                           value={item.targetSubRate}
-                          onChange={(e) => {
+                          onChange={(v) => {
                             const next = [...settings.priceBook];
-                            next[idx] = {
-                              ...item,
-                              targetSubRate: parseFloat(e.target.value) || 0,
-                            };
+                            next[idx] = { ...item, targetSubRate: v };
                             setSettings({ ...settings, priceBook: next });
                           }}
                           className="w-24 px-2 py-1.5 border border-slate-200 rounded text-xs tabular-nums"
                         />
                       </td>
                       <td className="py-2 px-2">
-                        <input
-                          type="number"
-                          step="0.5"
+                        <SmartNumberInput
+                          min={0}
                           value={item.defaultMaterialCostPerUnit}
-                          onChange={(e) => {
+                          onChange={(v) => {
                             const next = [...settings.priceBook];
                             next[idx] = {
                               ...item,
-                              defaultMaterialCostPerUnit:
-                                parseFloat(e.target.value) || 0,
+                              defaultMaterialCostPerUnit: v,
                             };
                             setSettings({ ...settings, priceBook: next });
                           }}
@@ -477,29 +421,6 @@ export default function SettingsPage() {
                         >
                           {spreadPct.toFixed(0)}%
                         </span>
-                      </td>
-                      <td className="py-2 px-2">
-                        <select
-                          value={item.isBulkMaterial || ""}
-                          onChange={(e) => {
-                            const next = [...settings.priceBook];
-                            next[idx] = {
-                              ...item,
-                              isBulkMaterial: (e.target.value || null) as
-                                | "mulch"
-                                | "rock"
-                                | "soil"
-                                | null,
-                            };
-                            setSettings({ ...settings, priceBook: next });
-                          }}
-                          className="px-2 py-1.5 border border-slate-200 rounded text-xs"
-                        >
-                          <option value="">None</option>
-                          <option value="mulch">Mulch</option>
-                          <option value="rock">Rock</option>
-                          <option value="soil">Soil</option>
-                        </select>
                       </td>
                       <td className="py-2 px-2 text-right">
                         <button

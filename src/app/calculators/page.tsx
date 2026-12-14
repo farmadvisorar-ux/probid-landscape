@@ -13,6 +13,8 @@ import {
   Sparkles,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
+import { SmartNumberInput } from "@/components/SmartNumberInput";
+import { loadAllData, saveBidEverywhere } from "@/lib/clientStore";
 import { calculateCubicYards, calculateRockTons } from "@/lib/pricing";
 import { Bid, BidScopeItem, CompanySettings } from "@/types";
 
@@ -23,33 +25,27 @@ export default function CalculatorsPage() {
   const [targetBidId, setTargetBidId] = useState<string>("");
   const [addedMsg, setAddedMsg] = useState<string>("");
 
-  // 1. Mulch & Topsoil CY Calculator
   const [mulchSqFt, setMulchSqFt] = useState(3240);
   const [mulchDepth, setMulchDepth] = useState(3);
   const [mulchWaste, setMulchWaste] = useState(10);
   const [mulchKind, setMulchKind] = useState<"mulch" | "soil">("mulch");
 
-  // 2. Decorative Rock & Gravel Tonnage Calculator
   const [rockSqFt, setRockSqFt] = useState(1500);
   const [rockDepth, setRockDepth] = useState(3);
   const [rockDensity, setRockDensity] = useState(1.4);
-  const [rockWaste, setRockWaste] = useState(10);
+  const [rockWaste] = useState(10);
 
-  // 3. Turf Acreage <-> 1,000 Sq Ft Converter
   const [acres, setAcres] = useState(3.5);
 
-  // 4. Annual Color / Plant Spacing Calculator
   const [bedAreaColor, setBedAreaColor] = useState(400);
   const [spacingInches, setSpacingInches] = useState(8);
 
   useEffect(() => {
-    fetch("/api/bids", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d) => {
-        setBids(d.bids || []);
-        setSettings(d.settings || null);
-        if (d.bids?.[0]?.id) setTargetBidId(d.bids[0].id);
-      });
+    loadAllData().then((db) => {
+      setBids(db.bids);
+      setSettings(db.settings);
+      if (db.bids[0]?.id) setTargetBidId(db.bids[0].id);
+    });
   }, []);
 
   const computedCY = calculateCubicYards(mulchSqFt, mulchDepth, mulchWaste);
@@ -68,7 +64,9 @@ export default function CalculatorsPage() {
       : 0;
   const flats18 = Math.ceil(plantsNeeded / 18);
 
-  async function sendLineToBid(type: "mulch" | "soil" | "rock" | "turf" | "color") {
+  async function sendLineToBid(
+    type: "mulch" | "soil" | "rock" | "turf" | "color"
+  ) {
     if (!targetBidId || !settings) return;
     const bid = bids.find((b) => b.id === targetBidId);
     if (!bid) return;
@@ -134,32 +132,26 @@ export default function CalculatorsPage() {
         unit: "Flat (18ct)",
         visitsPerYear: 2,
         standardClientRate: pb?.setClientRate ?? 68,
-        targetSubRate: pb?.targetSubRate ?? 42,
-        directMaterialCostPerUnit: pb?.defaultMaterialCostPerUnit ?? 24,
+        targetSubRate: pb?.targetSubRate ?? 18,
+        directMaterialCostPerUnit: pb?.defaultMaterialCostPerUnit ?? 22,
         bulkMaterialType: null,
       };
     }
 
-    const updated = {
+    const updated = await saveBidEverywhere({
       ...bid,
       scopeItems: [...bid.scopeItems, newItem],
-    };
-
-    await fetch(`/api/bids/${bid.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(updated),
     });
-
     setBids((prev) => prev.map((b) => (b.id === bid.id ? updated : b)));
-    setAddedMsg(`Added "${newItem.name}" to ${bid.title}`);
+    setAddedMsg(
+      `Added "${newItem.name}" to ${bid.propertyName || bid.title}`
+    );
     setTimeout(() => setAddedMsg(""), 3000);
   }
 
   return (
     <AppShell>
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6">
-        {/* Header with Home button & Target Estimate selector */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 text-xs text-slate-500 mb-1">
@@ -170,30 +162,30 @@ export default function CalculatorsPage() {
                 <Home className="w-3.5 h-3.5" /> Home
               </Link>
               <span>/</span>
-              <span>Takeoff &amp; Material Calculators</span>
+              <span>Calculators</span>
             </div>
             <h1 className="text-2xl font-bold text-slate-900">
-              Commercial Takeoff &amp; Material Calculators
+              Takeoff &amp; Material Calculators
             </h1>
             <p className="text-sm text-slate-600 mt-0.5">
-              Standalone calculators for acreage, mulch, rock tonnage, and annual
-              color — push any result straight into an open estimate in one click.
+              Convert acres, square footage, mulch cubic yards, rock tons, and
+              flower flats — add directly to any estimate.
             </p>
           </div>
 
           {bids.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-sm flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-slate-600">
-                Send results to:
+                Add to estimate:
               </span>
               <select
                 value={targetBidId}
                 onChange={(e) => setTargetBidId(e.target.value)}
-                className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold bg-white max-w-[220px]"
+                className="px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold bg-white max-w-[230px]"
               >
                 {bids.map((b) => (
                   <option key={b.id} value={b.id}>
-                    {b.bidNumber} — {b.title}
+                    {b.bidNumber} — {b.propertyName || b.title}
                   </option>
                 ))}
               </select>
@@ -220,43 +212,38 @@ export default function CalculatorsPage() {
                 href={`/bids/${targetBidId}`}
                 className="underline font-bold"
               >
-                View Estimate →
+                Open Estimate →
               </Link>
             )}
           </div>
         )}
 
-        {/* 4 Standalone Calculator Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* 1. Turf Acreage Converter */}
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
             <div className="flex items-center gap-2 font-bold text-slate-900">
               <Ruler className="w-4 h-4 text-emerald-600" />
-              Turf Acreage ↔ 1,000 Sq Ft Converter
+              Turf Acres ↔ 1,000 Sq Ft Converter
             </div>
-            <div className="grid grid-cols-2 gap-3 text-sm">
-              <div className="col-span-2">
-                <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Turf Area (Acres)
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={acres}
-                  onChange={(e) => setAcres(parseFloat(e.target.value) || 0)}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
-                />
-              </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Turf Area (Acres)
+              </label>
+              <SmartNumberInput
+                min={0}
+                value={acres}
+                onChange={setAcres}
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums text-sm"
+              />
             </div>
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 flex items-center justify-between tabular-nums">
               <div>
                 <div className="text-[11px] uppercase font-semibold text-slate-500">
-                  Converted Mowing Units
+                  Mowing Units (1,000 sq ft)
                 </div>
                 <div className="text-xl font-extrabold text-slate-900">
-                  {turfUnits1k} units{" "}
+                  {turfUnits1k}{" "}
                   <span className="text-xs font-normal text-slate-500">
-                    (of 1,000 sq ft · {turfSqFt.toLocaleString()} total sq ft)
+                    ({turfSqFt.toLocaleString()} sq ft)
                   </span>
                 </div>
               </div>
@@ -270,12 +257,11 @@ export default function CalculatorsPage() {
             </div>
           </div>
 
-          {/* 2. Mulch & Soil CY Calculator */}
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold text-slate-900">
                 <Layers className="w-4 h-4 text-emerald-600" />
-                Mulch &amp; Topsoil Cubic Yards
+                Mulch &amp; Topsoil (Cubic Yards)
               </div>
               <select
                 value={mulchKind}
@@ -285,34 +271,29 @@ export default function CalculatorsPage() {
                 className="px-2.5 py-1 border border-slate-300 rounded-lg text-xs font-semibold"
               >
                 <option value="mulch">Hardwood Mulch</option>
-                <option value="soil">Screened Topsoil</option>
+                <option value="soil">Topsoil</option>
               </select>
             </div>
             <div className="grid grid-cols-3 gap-3 text-sm">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Bed Area (Sq Ft)
+                  Area (Sq Ft)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
+                  min={0}
                   value={mulchSqFt}
-                  onChange={(e) =>
-                    setMulchSqFt(parseFloat(e.target.value) || 0)
-                  }
+                  onChange={setMulchSqFt}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Depth (Inches)
+                  Depth (In.)
                 </label>
-                <input
-                  type="number"
-                  step="0.5"
+                <SmartNumberInput
+                  min={0}
                   value={mulchDepth}
-                  onChange={(e) =>
-                    setMulchDepth(parseFloat(e.target.value) || 0)
-                  }
+                  onChange={setMulchDepth}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
                 />
               </div>
@@ -320,12 +301,10 @@ export default function CalculatorsPage() {
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Waste %
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
+                  min={0}
                   value={mulchWaste}
-                  onChange={(e) =>
-                    setMulchWaste(parseFloat(e.target.value) || 0)
-                  }
+                  onChange={setMulchWaste}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
                 />
               </div>
@@ -333,10 +312,10 @@ export default function CalculatorsPage() {
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 flex items-center justify-between tabular-nums">
               <div>
                 <div className="text-[11px] uppercase font-semibold text-slate-500">
-                  Required Volume
+                  Cubic Yards Needed
                 </div>
                 <div className="text-xl font-extrabold text-slate-900">
-                  {computedCY} Cubic Yards
+                  {computedCY} CY
                 </div>
               </div>
               <button
@@ -349,35 +328,31 @@ export default function CalculatorsPage() {
             </div>
           </div>
 
-          {/* 3. Rock & Gravel Tonnage Calculator */}
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
             <div className="flex items-center gap-2 font-bold text-slate-900">
               <Calculator className="w-4 h-4 text-emerald-600" />
-              River Rock, Rip-Rap &amp; Gravel Tonnage
+              Rock &amp; Gravel (Tons)
             </div>
             <div className="grid grid-cols-3 gap-3 text-sm">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Area (Sq Ft)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
+                  min={0}
                   value={rockSqFt}
-                  onChange={(e) => setRockSqFt(parseFloat(e.target.value) || 0)}
+                  onChange={setRockSqFt}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Depth (Inches)
+                  Depth (In.)
                 </label>
-                <input
-                  type="number"
-                  step="0.5"
+                <SmartNumberInput
+                  min={0}
                   value={rockDepth}
-                  onChange={(e) =>
-                    setRockDepth(parseFloat(e.target.value) || 0)
-                  }
+                  onChange={setRockDepth}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
                 />
               </div>
@@ -385,13 +360,10 @@ export default function CalculatorsPage() {
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
                   Tons / CY
                 </label>
-                <input
-                  type="number"
-                  step="0.05"
+                <SmartNumberInput
+                  min={0.5}
                   value={rockDensity}
-                  onChange={(e) =>
-                    setRockDensity(parseFloat(e.target.value) || 1.4)
-                  }
+                  onChange={setRockDensity}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
                 />
               </div>
@@ -399,7 +371,7 @@ export default function CalculatorsPage() {
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 flex items-center justify-between tabular-nums">
               <div>
                 <div className="text-[11px] uppercase font-semibold text-slate-500">
-                  Required Weight (incl. {rockWaste}% waste)
+                  Tons Needed (+10% waste)
                 </div>
                 <div className="text-xl font-extrabold text-slate-900">
                   {computedTons} Tons
@@ -415,37 +387,34 @@ export default function CalculatorsPage() {
             </div>
           </div>
 
-          {/* 4. Seasonal Color Flats Calculator */}
           <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm space-y-4">
             <div className="flex items-center gap-2 font-bold text-slate-900">
               <Sparkles className="w-4 h-4 text-emerald-600" />
-              Seasonal Annual Color Flats (18-Count)
+              Seasonal Color Flats (18-Count)
             </div>
             <div className="grid grid-cols-2 gap-3 text-sm">
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Color Bed Area (Sq Ft)
+                  Bed Area (Sq Ft)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
+                  min={0}
                   value={bedAreaColor}
-                  onChange={(e) =>
-                    setBedAreaColor(parseFloat(e.target.value) || 0)
-                  }
+                  onChange={setBedAreaColor}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg tabular-nums"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">
-                  Plant Spacing (Inches O.C.)
+                  Plant Spacing
                 </label>
                 <select
                   value={spacingInches}
                   onChange={(e) => setSpacingInches(Number(e.target.value))}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg"
                 >
-                  <option value={6}>6&quot; Spacing (High Impact)</option>
-                  <option value={8}>8&quot; Spacing (Commercial Std)</option>
+                  <option value={6}>6&quot; Spacing</option>
+                  <option value={8}>8&quot; Spacing (Standard)</option>
                   <option value={10}>10&quot; Spacing</option>
                   <option value={12}>12&quot; Spacing</option>
                 </select>
@@ -454,10 +423,10 @@ export default function CalculatorsPage() {
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 flex items-center justify-between tabular-nums">
               <div>
                 <div className="text-[11px] uppercase font-semibold text-slate-500">
-                  Flats Required ({plantsNeeded.toLocaleString()} plants)
+                  Flats Needed ({plantsNeeded.toLocaleString()} plants)
                 </div>
                 <div className="text-xl font-extrabold text-slate-900">
-                  {flats18} Flats (18ct)
+                  {flats18} Flats
                 </div>
               </div>
               <button
